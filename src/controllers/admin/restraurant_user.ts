@@ -26,6 +26,8 @@ export const getRestaurantUsers = async (req: Request, res: Response) => {
         email,
         startDate,
         endDate,
+        startTime,
+        endTime,
         totalSpending,
         page,
         limit,
@@ -64,16 +66,27 @@ export const getRestaurantUsers = async (req: Request, res: Response) => {
         conditions.push(like(users.email, `%${email}%`));
     }
 
-    // 3. Date Filter (restaurant_users.createdAt)
+    // 3. Date & Time Filter (restaurant_users.createdAt)
+    // Accepts:
+    //   startDate=2024-01-01  (defaults time to 00:00:00 if startTime not provided)
+    //   endDate=2024-01-31    (defaults time to 23:59:59 if endTime not provided)
+    //   startTime=08:00       (HH:mm – combined with startDate)
+    //   endTime=22:30         (HH:mm – combined with endDate)
     if (startDate) {
-        const start = new Date(startDate as string);
-        start.setHours(0, 0, 0, 0);
-        conditions.push(gte(restaurant_users.createdAt, start));
+        const [sh = "00", sm = "00", ss = "00"] = ((startTime as string) || "00:00:00").split(":");
+        const start = new Date(`${startDate as string}T${sh.padStart(2,"0")}:${sm.padStart(2,"0")}:${ss.padStart(2,"0")}`);
+        if (!isNaN(start.getTime())) {
+            conditions.push(gte(restaurant_users.createdAt, start));
+        }
     }
     if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
-        conditions.push(lte(restaurant_users.createdAt, end));
+        const [eh = "23", em = "59", es = "59"] = ((endTime as string) || "23:59:59").split(":");
+        const end = new Date(`${endDate as string}T${eh.padStart(2,"0")}:${em.padStart(2,"0")}:${es.padStart(2,"0")}`);
+        if (!isNaN(end.getTime())) {
+            // include the full final second
+            end.setMilliseconds(999);
+            conditions.push(lte(restaurant_users.createdAt, end));
+        }
     }
 
     // 4. Order Conditions for totalSpendings calculation
@@ -214,6 +227,7 @@ export const getRestaurantUsers = async (req: Request, res: Response) => {
 
 // =======================================================
 // 2. Get Blocked Users specifically for this Restaurant
+// Supports: ?search, ?startDate, ?endDate, ?startTime, ?endTime, ?page, ?limit
 // =======================================================
 export const getBlockedRestaurantUsers = async (req: Request, res: Response) => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
@@ -222,7 +236,69 @@ export const getBlockedRestaurantUsers = async (req: Request, res: Response) => 
         throw new BadRequest("Restaurant ID is required");
     }
 
-    // Returns users who are blocked either by this restaurant OR globally by Keeto
+    const {
+        search,
+        startDate,
+        endDate,
+        startTime,
+        endTime,
+        page,
+        limit,
+    } = req.query;
+
+    // Base: blocked by restaurant OR globally by Keeto
+    const conditions: any[] = [
+        eq(restaurant_users.restaurantId, restaurantId),
+        or(
+            eq(restaurant_users.status, "blocked"),
+            eq(users.status, "blocked")
+        ),
+    ];
+
+    // Search by name, phone, email, alternatePhone
+    if (search) {
+        const sp = `%${search}%`;
+        conditions.push(
+            or(
+                like(users.name, sp),
+                like(users.phone, sp),
+                like(users.email, sp),
+                like(users.alternatePhone, sp)
+            )
+        );
+    }
+
+    // Date & Time filter on restaurant_users.createdAt
+    if (startDate) {
+        const [sh = "00", sm = "00", ss = "00"] = ((startTime as string) || "00:00:00").split(":");
+        const start = new Date(`${startDate as string}T${sh.padStart(2,"0")}:${sm.padStart(2,"0")}:${ss.padStart(2,"0")}`);
+        if (!isNaN(start.getTime())) {
+            conditions.push(gte(restaurant_users.createdAt, start));
+        }
+    }
+    if (endDate) {
+        const [eh = "23", em = "59", es = "59"] = ((endTime as string) || "23:59:59").split(":");
+        const end = new Date(`${endDate as string}T${eh.padStart(2,"0")}:${em.padStart(2,"0")}:${es.padStart(2,"0")}`);
+        if (!isNaN(end.getTime())) {
+            end.setMilliseconds(999);
+            conditions.push(lte(restaurant_users.createdAt, end));
+        }
+    }
+
+    // Pagination
+    const pageNum = page ? Math.max(1, parseInt(page as string, 10) || 1) : 1;
+    const limitNum = limit ? Math.max(1, parseInt(limit as string, 10) || 20) : 20;
+    const offset = (pageNum - 1) * limitNum;
+
+    // Count
+    const countResult = await db
+        .select({ total: sql<number>`count(distinct ${restaurant_users.id})` })
+        .from(restaurant_users)
+        .innerJoin(users, eq(restaurant_users.userId, users.id))
+        .where(and(...conditions));
+    const total = Number(countResult[0]?.total || 0);
+
+    // Data
     const data = await db.select({
         id: restaurant_users.id,
         userId: users.id,
@@ -232,8 +308,8 @@ export const getBlockedRestaurantUsers = async (req: Request, res: Response) => 
         email: users.email,
         photo: users.photo,
         points: sql<number>`COALESCE(${userRestaurantPoints.points}, 0)`,
-        status: restaurant_users.status,   // blocked by this restaurant
-        userStatus: users.status,                  // blocked globally by Keeto
+        status: restaurant_users.status,
+        userStatus: users.status,
         createdAt: restaurant_users.createdAt,
         updatedAt: restaurant_users.updatedAt,
         restaurant: {
@@ -251,15 +327,21 @@ export const getBlockedRestaurantUsers = async (req: Request, res: Response) => 
                 eq(userRestaurantPoints.restaurantId, restaurant_users.restaurantId)
             )
         )
-        .where(and(
-            eq(restaurant_users.restaurantId, restaurantId),
-            or(
-                eq(restaurant_users.status, "blocked"),  // blocked by restaurant
-                eq(users.status, "blocked")              // blocked globally by Keeto
-            )
-        ));
+        .where(and(...conditions))
+        .orderBy(desc(restaurant_users.createdAt))
+        .limit(limitNum)
+        .offset(offset);
 
-    return SuccessResponse(res, { message: "Blocked restaurant users fetched successfully", data }, 200);
+    return SuccessResponse(res, {
+        message: "Blocked restaurant users fetched successfully",
+        data,
+        pagination: {
+            page: pageNum,
+            limit: limitNum,
+            total,
+            totalPages: Math.ceil(total / limitNum),
+        },
+    }, 200);
 };
 
 // =======================================================
