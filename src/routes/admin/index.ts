@@ -59,6 +59,7 @@ import CaptainOrderRouter from "../admin/captainOrders";
 import CashierManRouter from "../admin/cashierMen";
 import HallRouter from "../admin/halls";
 import HallTableRouter from "../admin/hallTables";
+import appDownloadsRouter from "./appDownloads";
 
 const router = Router();
 
@@ -127,5 +128,6 @@ router.use("/captain-orders", CaptainOrderRouter);
 router.use("/cashier-men", CashierManRouter);
 router.use("/halls", HallRouter);
 router.use("/hall-tables", HallTableRouter);
+router.use("/app-downloads", appDownloadsRouter);
 
 export default router;

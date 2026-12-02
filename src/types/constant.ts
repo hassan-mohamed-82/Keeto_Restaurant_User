@@ -55,6 +55,7 @@ export const MODULES = [
     "delivery_man",
     "delivery_man_accounts",
     "socialmedia",
+    "AppDownloads",
 ] as const;
 
 export const ACTION_NAMES = ["View", "Add", "Edit", "Delete", "Status", "filter"] as const;
@@ -62,6 +63,7 @@ export const ACTION_NAMES = ["View", "Add", "Edit", "Delete", "Status", "filter"
 /** Modules that support only a restricted subset of actions */
 export const MODULE_RESTRICTED_ACTIONS: Partial<Record<ModuleName, readonly string[]>> = {
     dashboard: ["View"],
+    AppDownloads: ["View"],
 };
 
 export type ModuleName = (typeof MODULES)[number];
