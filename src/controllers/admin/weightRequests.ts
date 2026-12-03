@@ -12,7 +12,7 @@ import {
     users,
     branches,
 } from "../../models/schema";
-import { eq, and, inArray, desc, sql, count } from "drizzle-orm";
+import { eq, and, or, inArray, desc, sql, count } from "drizzle-orm";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
 import { UnauthorizedError } from "../../Errors";
@@ -75,6 +75,40 @@ const fetchAuthorizedWeightRequest = async (requestId: string, req: Request | an
     }
 
     return request;
+};
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+const buildWeightRequestTotals = (
+    items: Array<{
+        sold_by: string | null;
+        orderedWeight: string | number | null;
+        addedBy: string | null;
+        isUnavailable: boolean | null;
+    }>,
+    priced: Awaited<ReturnType<typeof priceWeightRequestRows>>
+) => {
+    let weighedSubtotal = 0;
+    let normalItemsSubtotal = 0;
+
+    items.forEach((item, index) => {
+        if (item.isUnavailable) return;
+        const isWeighted = item.sold_by === "weight" || item.orderedWeight != null;
+        const line = priced.lines[index];
+        if (isWeighted || item.addedBy === "restaurant") weighedSubtotal += line.finalTotal;
+        else normalItemsSubtotal += line.finalTotal;
+    });
+
+    return {
+        originalSubtotal: priced.totals.originalSubtotal,
+        discountTotal: priced.totals.discountTotal,
+        subtotal: priced.totals.subtotal,
+        weighedSubtotal: round2(weighedSubtotal),
+        normalItemsSubtotal: round2(normalItemsSubtotal),
+        isEstimated: true,
+        totalItems: items.length,
+        availableItems: items.filter((i) => !i.isUnavailable).length,
+    };
 };
 
 /**
@@ -149,10 +183,7 @@ const formatRequestDetails = async (requestId: string) => {
         })),
         request.restaurantId
     );
-    const r2 = (n: number) => Math.round(n * 100) / 100;
-    let weighedSubtotal = 0;
-    let normalItemsSubtotal = 0;
-
+    const r2 = round2;
     const formattedItems = items.map((item, index) => {
         const isWeighted = item.sold_by === "weight" || item.orderedWeight != null;
         const line = priced.lines[index];
@@ -162,11 +193,6 @@ const formatRequestDetails = async (requestId: string) => {
 
         const parsedVars: any[] = parseVariationSnapshot(item.variations);
         const parsedAddons: any[] = parseAddonSnapshot(item.addons);
-
-        if (!item.isUnavailable) {
-            if (isWeighted || item.addedBy === "restaurant") weighedSubtotal += line.finalTotal;
-            else normalItemsSubtotal += line.finalTotal;
-        }
 
         return {
             requiresWeighing: isWeighted,
@@ -220,16 +246,7 @@ const formatRequestDetails = async (requestId: string) => {
             isExpired,
         },
         items: formattedItems,
-        totals: {
-            originalSubtotal: priced.totals.originalSubtotal,
-            discountTotal: priced.totals.discountTotal,
-            subtotal: priced.totals.subtotal,
-            weighedSubtotal: r2(weighedSubtotal),
-            normalItemsSubtotal: r2(normalItemsSubtotal),
-            isEstimated: true,
-            totalItems: formattedItems.length,
-            availableItems: formattedItems.filter((i) => !i.isUnavailable).length,
-        },
+        totals: buildWeightRequestTotals(items, priced),
     };
 };
 
@@ -284,11 +301,85 @@ export const getWeightRequests = async (req: Request | any, res: Response) => {
         .limit(limit)
         .offset(offset);
 
+    const activeUserIds = Array.from(
+        new Set(
+            rows
+                .filter((r) => CART_OWNING_STATUSES.includes(r.status as any))
+                .map((r) => r.userId)
+        )
+    );
+    const inactiveRequestIds = rows
+        .filter((r) => !CART_OWNING_STATUSES.includes(r.status as any))
+        .map((r) => r.id);
+
+    const itemWhereClauses: any[] = [];
+    if (activeUserIds.length > 0) {
+        itemWhereClauses.push(
+            and(inArray(cartItems.userId, activeUserIds), eq(cartItems.restaurantId, restaurantId))
+        );
+    }
+    if (inactiveRequestIds.length > 0) {
+        itemWhereClauses.push(inArray(cartItems.weightRequestId, inactiveRequestIds));
+    }
+
+    const allCartRows =
+        itemWhereClauses.length > 0
+            ? await db
+                  .select({
+                      userId: cartItems.userId,
+                      weightRequestId: cartItems.weightRequestId,
+                      foodId: cartItems.foodId,
+                      sold_by: food.sold_by,
+                      orderedWeight: cartItems.weight,
+                      finalWeight: cartItems.finalWeight,
+                      quantity: cartItems.quantity,
+                      unitPrice: cartItems.unitPrice,
+                      variations: cartItems.variations,
+                      addons: cartItems.addons,
+                      isUnavailable: cartItems.isUnavailable,
+                      addedBy: cartItems.addedBy,
+                      discountId: food.discountId,
+                      discountType: food.discount_type,
+                      discountValue: food.discount_value,
+                  })
+                  .from(cartItems)
+                  .leftJoin(food, eq(cartItems.foodId, food.id))
+                  .where(itemWhereClauses.length === 1 ? itemWhereClauses[0] : or(...itemWhereClauses))
+            : [];
+
     const now = new Date();
-    const data = rows.map((r) => ({
-        ...r,
-        isExpired: new Date(r.expiresAt) <= now,
-    }));
+    const data = await Promise.all(
+        rows.map(async (r) => {
+            const isActive = CART_OWNING_STATUSES.includes(r.status as any);
+            const reqItems = allCartRows.filter((item) =>
+                isActive ? item.userId === r.userId : item.weightRequestId === r.id
+            );
+
+            const priced = await priceWeightRequestRows(
+                reqItems.map((item) => ({
+                    foodId: item.foodId,
+                    isWeighted: item.sold_by === "weight" || item.orderedWeight != null,
+                    orderedWeight: item.orderedWeight,
+                    finalWeight: item.finalWeight,
+                    quantity: item.quantity,
+                    unitPrice: item.unitPrice,
+                    variations: item.variations,
+                    addons: item.addons,
+                    isUnavailable: item.isUnavailable,
+                    discountId: item.discountId,
+                    discountType: item.discountType,
+                    discountValue: item.discountValue,
+                })),
+                restaurantId
+            );
+
+            return {
+                ...r,
+                isExpired: new Date(r.expiresAt) <= now,
+                totals: buildWeightRequestTotals(reqItems, priced),
+            };
+        })
+    );
 
     return SuccessResponse(res, {
         message: "Weight requests fetched successfully",
