@@ -41,6 +41,8 @@ const MODULE_ALIASES: Record<string, string[]> = {
     pushNotification: ["pushnotification", "pushNotification", "pushedNotification", "pushed_notification"],
     AppDownloads: ["AppDownloads", "appDownloads", "app_downloads"],
     appDownloads: ["AppDownloads", "appDownloads", "app_downloads"],
+    "weight-requests": ["weight-request", "weightRequest", "weightRequests", "weight_request", "weight_requests"],
+    weightRequest: ["weight-request", "weightRequest", "weightRequests", "weight_request", "weight_requests"],
 };
 
 // الأسماء اللي بيحفظها الفرونت (View/Add/Edit/...) مقابل الأسماء اللي في الـ routes

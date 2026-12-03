@@ -121,7 +121,8 @@ export type ModuleName =
     | "firstorderdiscount"
     | "pushnotification"
     | "pricing"
-    |"order_list_amount"
+    | "order_list_amount"
+    | "weight-requests"
     | "AppDownloads"
     | "appDownloads";
 

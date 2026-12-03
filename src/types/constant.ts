@@ -20,6 +20,7 @@ export const MODULES = [
     "order",
     "pointsOrders",
     "order_list_amount",
+    "weight-requests",
     // ─── Branches & Zones ─────────────────────────────────
     "branches",
     "branchemenu",

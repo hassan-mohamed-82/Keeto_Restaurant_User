@@ -57,7 +57,7 @@ const formatRole = (role: any) => ({
 });
 function formatLabel(str: string): string {
     return str
-        .split("_")
+        .split(/[_-]/)
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
         .join(" ");
 }
