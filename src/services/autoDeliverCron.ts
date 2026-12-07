@@ -1,5 +1,5 @@
 import cron from "node-cron";
-import { and, asc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { db } from "../models/connection";
 import { orders, restaurantSettings } from "../models/schema";
 import { changeOrderStatus } from "./orderStatusService";
@@ -89,7 +89,13 @@ export async function processAutoDeliverOrders(): Promise<number> {
             .from(orders)
             .leftJoin(restaurantSettings, eq(orders.restaurantId, restaurantSettings.restaurantId))
             // فقط الأوردرات التي دخلت حالتها قبل MIN_AGE_MS على الأقل
-            .where(and(inArray(orders.status, ACTIVE_STATUSES), lt(orders.statusChangedAt, minCutoff)))
+            .where(and(
+                inArray(orders.status, ACTIVE_STATUSES),
+                lt(orders.statusChangedAt, minCutoff),
+                // Restaurant switch: skip restaurants that turned auto-deliver off.
+                // No settings row (NULL) = enabled, same as before the switch existed.
+                or(isNull(restaurantSettings.autoDeliverEnabled), eq(restaurantSettings.autoDeliverEnabled, true))
+            ))
             .orderBy(asc(orders.statusChangedAt))  // الأقدم أولاً حسب وقت الحالة
             .limit(PAGE_SIZE)
             .offset(skipped);

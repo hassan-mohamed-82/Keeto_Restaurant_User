@@ -38,6 +38,7 @@ export const updateSettingsSchema = z.object({
     settings: z.object({
         cashEnabled: z.boolean().optional(),
         enableOnlinePayment: z.boolean().optional(),
+        autoDeliverEnabled: z.boolean().optional(),
         isTemporarilyClosed: z.boolean().optional(),
         orderNowSetting: orderNowSettingSchema,
     }).passthrough().optional(),

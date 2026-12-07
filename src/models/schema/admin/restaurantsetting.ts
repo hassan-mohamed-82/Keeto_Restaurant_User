@@ -81,6 +81,9 @@ export const restaurantSettings = mysqlTable("restaurant_settings", {
   isTemporarilyClosed: boolean("is_temporarily_closed").default(false),
   isBusy: boolean("is_busy").default(false),
   cashEnabled: boolean("cash_enabled").default(true),
+  // Auto-deliver cron: true = overdue orders (preparing / out_for_delivery) are auto-marked delivered;
+  // false = this restaurant's orders are never auto-delivered.
+  autoDeliverEnabled: boolean("auto_deliver_enabled").default(true),
 
   repeatNotification: boolean("repeat_notification").default(false),
   repeatNotificationDuration: int("repeat_notification_duration").default(20),
