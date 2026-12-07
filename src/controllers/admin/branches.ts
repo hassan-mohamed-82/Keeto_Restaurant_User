@@ -8,16 +8,20 @@ import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
 import { v4 as uuidv4 } from "uuid";
+import { parseBranchModules, formatBranchModules } from "../../helpers/branchModules.helper";
 
 export const createBranch = async (req: Request, res: Response) => {
     const restaurantId = req.user?.restaurantId || req.user?.id; 
     if (!restaurantId) throw new BadRequest("Restaurant ID missing");
 
-    const { name, address, phoneNumber, zoneId, nameAr, nameFr, addressAr, addressFr,deliveryRadiusKm,lat,lng ,status,inactiveReason} = req.body;
+    const { name, address, phoneNumber, zoneId, nameAr, nameFr, addressAr, addressFr,deliveryRadiusKm,lat,lng ,status,inactiveReason, modules} = req.body;
 
     if (!name || !address || !zoneId) {
         throw new BadRequest("Missing required fields (name, address, zoneId)");
     }
+
+    // Not sent / "all" → all modules (delivery, takeaway, dine_in)
+    const branchModules = parseBranchModules(modules);
 
     const zoneExists = await db.select().from(zones).where(eq(zones.id, zoneId)).limit(1);
     if (!zoneExists[0]) throw new BadRequest("Zone not found");
@@ -40,9 +44,10 @@ export const createBranch = async (req: Request, res: Response) => {
         zoneId,
         status: status || "active",
         inactiveReason: status === "inactive" ? inactiveReason : null,
+        modules: branchModules,
     });
 
-    return SuccessResponse(res, { message: "Branch created successfully", data: { id } }, 201);
+    return SuccessResponse(res, { message: "Branch created successfully", data: { id, modules: branchModules } }, 201);
 };
 
 export const getMyBranches = async (req: Request, res: Response) => {
@@ -65,6 +70,7 @@ export const getMyBranches = async (req: Request, res: Response) => {
         inactiveReason: branches.inactiveReason,
         visa_status: branches.visa_status,
         cash_status: branches.cash_status,
+        modules: branches.modules,
         zone: {
             id: zones.id,
             name: zones.name,
@@ -76,7 +82,10 @@ export const getMyBranches = async (req: Request, res: Response) => {
     .leftJoin(zones, eq(branches.zoneId, zones.id))
     .where(eq(branches.restaurantId, restaurantId));
 
-    return SuccessResponse(res, { message: "Get branches success", data: myBranches });
+    return SuccessResponse(res, {
+        message: "Get branches success",
+        data: myBranches.map((b) => ({ ...b, modules: formatBranchModules(b.modules) })),
+    });
 };
 
 export const getBranchById = async (req: Request, res: Response) => {
@@ -100,6 +109,7 @@ export const getBranchById = async (req: Request, res: Response) => {
         inactiveReason: branches.inactiveReason,
         visa_status: branches.visa_status,
         cash_status: branches.cash_status,
+        modules: branches.modules,
         zone: {
             id: zones.id,
             name: zones.name,
@@ -119,12 +129,15 @@ export const getBranchById = async (req: Request, res: Response) => {
 
     if (!branch[0]) throw new NotFound("Branch not found or does not belong to your restaurant");
 
-    return SuccessResponse(res, { message: "Get branch by id success", data: branch[0] });
+    return SuccessResponse(res, {
+        message: "Get branch by id success",
+        data: { ...branch[0], modules: formatBranchModules(branch[0].modules) },
+    });
 };
 
 export const updateBranch = async (req: Request, res: Response) => {
     const { id } = req.params;
-    const { name, address, phoneNumber, zoneId, status, nameAr, nameFr, addressAr, addressFr ,deliveryRadiusKm,lat,lng ,inactiveReason} = req.body;
+    const { name, address, phoneNumber, zoneId, status, nameAr, nameFr, addressAr, addressFr ,deliveryRadiusKm,lat,lng ,inactiveReason, modules} = req.body;
     const restaurantId = req.user?.restaurantId || req.user?.id;
     if (!restaurantId) throw new BadRequest("Restaurant ID missing");
 
@@ -159,6 +172,8 @@ export const updateBranch = async (req: Request, res: Response) => {
     }
     if (status) updateData.status = status;
     if (inactiveReason !== undefined && status === "inactive") updateData.inactiveReason = inactiveReason;
+    // Only touched when sent; "all" → all modules
+    if (modules !== undefined) updateData.modules = parseBranchModules(modules);
 
     await db
         .update(branches)
