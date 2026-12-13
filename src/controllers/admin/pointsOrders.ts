@@ -232,6 +232,21 @@ export const approveRedeemCode = async (req: Request, res: Response) => {
     const orderNumber = `ORD-${Date.now()}`;
 
     const result = await db.transaction(async (tx) => {
+        // A0. قفل طلب الاستبدال وإعادة فحص حالته داخل الـ Transaction
+        // لمنع قبول نفس الكود مرتين (ضغط مزدوج أو جهازين في نفس الوقت)
+        const [lockedReq] = await tx
+            .select({ status: redeemRequests.status })
+            .from(redeemRequests)
+            .where(eq(redeemRequests.id, redeemRequestId))
+            .for("update")
+            .limit(1);
+
+        if (!lockedReq || lockedReq.status !== "pending") {
+            throw new BadRequest(
+                `Redeem request has already been processed with status: ${lockedReq?.status ?? "unknown"}`
+            );
+        }
+
         // A. التحقق من رصيد النقاط الحقيقي للعميل وخصمه
         const [userPointsRecord] = await tx
             .select()
@@ -247,7 +262,7 @@ export const approveRedeemCode = async (req: Request, res: Response) => {
 
         const currentBalance = userPointsRecord?.points ?? 0;
 
-        if (currentBalance < redeemReq.pointsDeducted) {
+        if (!userPointsRecord || currentBalance < redeemReq.pointsDeducted) {
             throw new BadRequest("أدخل العميل رمز الاستبدال ولكن لا يملك رصيد نقاط كافٍ لإتمام العملية");
         }
 
@@ -258,19 +273,6 @@ export const approveRedeemCode = async (req: Request, res: Response) => {
             .update(userRestaurantPoints)
             .set({ points: balanceAfter, updatedAt: now })
             .where(eq(userRestaurantPoints.id, userPointsRecord.id));
-
-        // C. تسجيل معاملة الخصم في الجدول
-        await tx.insert(userPointsTransactions).values({
-            id: uuidv4(),
-            userId: redeemReq.userId,
-            restaurantId,
-            type: "redeem",
-            points: redeemReq.pointsDeducted,
-            balanceBefore: currentBalance,
-            balanceAfter,
-            note: `Redeemed points for item: ${redeemReq.foodName}`,
-            createdAt: now,
-        });
 
 
         // start setting
@@ -351,6 +353,21 @@ export const approveRedeemCode = async (req: Request, res: Response) => {
             basePrice: "0.00",
             variationsPrice: "0.00",
             totalPrice: "0.00",
+        });
+
+        // C. تسجيل معاملة الخصم في الجدول (بعد إنشاء الأوردر لربطها بـ orderId)
+        // هذا هو المكان الوحيد الذي تُسجل فيه معاملة الاستبدال
+        await tx.insert(userPointsTransactions).values({
+            id: uuidv4(),
+            userId: redeemReq.userId,
+            restaurantId,
+            type: "redeem",
+            points: redeemReq.pointsDeducted,
+            balanceBefore: currentBalance,
+            balanceAfter,
+            orderId: newOrderId,
+            note: `Redeemed points for item: ${redeemReq.foodName} (Code: ${redeemReq.code})`,
+            createdAt: now,
         });
 
         // H. تحديث حالة طلب الاستبدال إلى used
