@@ -8,6 +8,7 @@
 // many rows, no data) are returned as `fatalErrors`.
 // =============================================================================
 import * as ExcelJS from "exceljs";
+import JSZip from "jszip";
 import {
     ColumnSpec,
     ColumnSpecs,
@@ -418,6 +419,33 @@ function checkContainer(file: Buffer): string | null {
     return null;
 }
 
+/**
+ * exceljs (4.x) only loads cell comments stored the way Excel writes them
+ * (`xl/comments1.xml` + `xl/drawings/vmlDrawing1.vml`, linked by relative paths).
+ * Workbooks re-saved by other tools (e.g. openpyxl / Python scripts) store them as
+ * `/xl/comments/comment1.xml` + `/xl/drawings/commentsDrawing1.vml`, which makes
+ * exceljs throw while loading. The import never reads comments (the template only
+ * uses them as header hints), so drop the sheets' comment / VML links and let
+ * exceljs load the rest. Returns null when there was nothing to remove.
+ */
+async function stripWorksheetCommentLinks(file: Buffer): Promise<Buffer | null> {
+    const zip = await JSZip.loadAsync(file);
+    let changed = false;
+    const relsPaths = Object.keys(zip.files).filter((name) => /^xl\/worksheets\/_rels\/[^/]+\.rels$/i.test(name));
+    for (const relsPath of relsPaths) {
+        const xml = await zip.file(relsPath)!.async("string");
+        const rewritten = xml.replace(/<Relationship\b[^>]*?(?:\/>|>\s*<\/Relationship>)/g, (tag) =>
+            /\bType="[^"]*\/(comments|vmlDrawing)"/.test(tag) ? "" : tag
+        );
+        if (rewritten !== xml) {
+            zip.file(relsPath, rewritten);
+            changed = true;
+        }
+    }
+    if (!changed) return null;
+    return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
 // ----------------------------------------------------------------------------
 // Sheet reading
 // ----------------------------------------------------------------------------
@@ -524,14 +552,27 @@ export async function parseWorkbook(file: Buffer): Promise<ParsedWorkbook> {
         return result;
     }
 
-    const workbook = new ExcelJS.Workbook();
+    let workbook = new ExcelJS.Workbook();
     try {
         await workbook.xlsx.load(file as unknown as XlsxLoadInput);
     } catch {
-        result.fatalErrors.push(fileError("The file could not be read as an Excel workbook (.xlsx). Download a new template and try again"));
-        return result;
+        // Retry once without cell comments, which non-Excel writers store in a layout exceljs can't load.
+        workbook = new ExcelJS.Workbook();
+        let loaded = false;
+        try {
+            const normalized = await stripWorksheetCommentLinks(file);
+            if (normalized) {
+                await workbook.xlsx.load(normalized as unknown as XlsxLoadInput);
+                loaded = true;
+            }
+        } catch {
+            loaded = false;
+        }
+        if (!loaded) {
+            result.fatalErrors.push(fileError("The file could not be read as an Excel workbook (.xlsx). Download a new template and try again"));
+            return result;
+        }
     }
-
     const findSheet = (name: string): ExcelJS.Worksheet | undefined =>
         workbook.worksheets.find((ws) => normalizeHeader(ws.name) === normalizeHeader(name));
 
