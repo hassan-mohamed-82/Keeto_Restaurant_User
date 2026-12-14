@@ -183,6 +183,15 @@ function addInstructionsSheet(workbook: ExcelJS.Workbook, lookups: TemplateLooku
     addLine("• Addons: type addon names separated by commas, e.g. \"Extra cheese, Ketchup\". The available names are listed below and in the hidden Lookups sheet (right-click a sheet tab → Unhide).");
     addLine(`• Limits: .xlsx files only, at most ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB and ${MAX_DATA_ROWS_PER_SHEET} rows per sheet.`);
     blank();
+    addLine("Names in Arabic and French", "heading");
+    addLine("• Each name has three columns: the main name (English) and an Arabic and a French translation. Write each language in its own column; do not mix languages in one cell.");
+    addLine("• Subcategories: name (English), nameAr (Arabic), nameFr (French).");
+    addLine("• Foods: name / nameAr / nameFr, and description / descriptionAr / descriptionFr.");
+    addLine("• Variations: variationName / variationNameAr / variationNameFr, and optionName / optionNameAr / optionNameFr.");
+    addLine("• The Arabic and French columns are optional, but fill them so the menu shows correctly in every language. If left empty, they stay empty in the app.");
+    addLine("• In the Foods sheet's subcategory column and the Variations sheet's food column, write the name (or the Arabic name) exactly as it is in the other sheet.");
+    addLine("• Example: name = Margherita Pizza | nameAr = بيتزا مارجريتا | nameFr = Pizza Margherita");
+    blank();
     addLine("Allowed values", "heading");
     addLine(`• priority: ${MENU_ENUMS.subcategoryPriority.join(" | ")} (default low)`);
     addLine(`• status: ${MENU_ENUMS.foodStatus.join(" | ")} (default active)`);
@@ -207,6 +216,9 @@ function addInstructionsSheet(workbook: ExcelJS.Workbook, lookups: TemplateLooku
     addLine("• الأعمدة الإجبارية لونها برتقالي. الوقت بصيغة 24 ساعة مثل 09:00 أو 23:30.");
     addLine("• الصورة اختيارية: رابط يبدأ بـ http:// أو https:// أو اتركها فاضية.");
     addLine("• الإضافات (addons) أسماء مفصولة بفاصلة. الصفوف الموجودة بالفعل يتم تخطيها ولا تتكرر.");
+    addLine("• الأسماء بالعربي والفرنساوي: اكتب الاسم الإنجليزي في عمود name، والعربي في nameAr، والفرنساوي في nameFr. كل لغة في عمودها، ومتخلطش اللغات في خانة واحدة.");
+    addLine("• نفس الكلام للوصف (description / descriptionAr / descriptionFr)، واسم الـ variation (variationName / variationNameAr / variationNameFr)، واسم الاختيار (optionName / optionNameAr / optionNameFr).");
+    addLine("• أعمدة العربي والفرنساوي اختيارية، بس يفضل تملاها عشان المنيو يظهر صح بكل اللغات.");
     blank();
     addLine(`Available addons (${lookups.addonNames.length})`, "heading");
     if (lookups.addonNames.length === 0) addLine("This restaurant has no addons yet.");
