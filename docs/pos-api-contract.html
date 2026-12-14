@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keeto POS API contract</title>
+<meta name="claude:search" content="API contract for a restaurant point-of-sale system covering takeaway, delivery and dine-in orders. Lists every endpoint with request and response examples, error codes, data models and the order status lifecycle, plus sequence diagrams for each flow, including holding and resuming a saved cart. Reads like a REST API reference or OpenAPI-style spec with swimlane diagrams.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#e6eef6);--mute:light-dark(#4f6378,#9fb2c6);--sky:light-dark(#4fb3e8,#12385a);--skyink:light-dark(#10223a,#eaf4fb);--org:#ff7a1a;--line:light-dark(#d6e2ec,#1f344b);--code:light-dark(#f2f7fb,#0f2035);--card:light-dark(#fff,#0e1d31);--red:light-dark(#c8202f,#ff6b78)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(34px,5vw,52px);font-weight:700}
+h2{font-size:clamp(26px,3.2vw,36px);font-weight:600;margin-bottom:10px}
+h3{font-size:20px;font-weight:600;margin:28px 0 8px}
+p{max-width:70ch;margin:0 0 12px}
+a{color:inherit}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px}
+code{background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0;line-height:1.5}
+pre code{background:none;padding:0}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.hero{background:var(--sky);color:var(--skyink)}
+.hero .lead{font-size:18px;max-width:62ch;margin-top:14px}
+.facts{display:flex;flex-wrap:wrap;gap:12px 36px;margin:22px 0 26px}
+.facts div{font-size:14px}
+.facts b{display:block;font:600 30px/1 Outfit,sans-serif}
+.tracks{display:grid;gap:12px;background:light-dark(#ffffffcc,#0b1726aa);border-radius:12px;padding:18px}
+.track{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center}
+.track>b{font:600 16px Outfit,sans-serif}
+.steps{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.st{padding:6px 11px;border-radius:999px;background:var(--bg);border:1.5px solid var(--line);font-size:13.5px;white-space:nowrap}
+.st.k{border-color:var(--org);color:light-dark(#b34d00,#ffa060);font-weight:600}
+.ar{color:var(--mute);font-size:13px}
+.tracks small{color:var(--mute);font-size:13px}
+nav.scroll{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;gap:4px;padding:8px max(5vw,16px);white-space:nowrap}
+nav.scroll a{text-decoration:none;padding:8px 12px;border-radius:6px;font-size:14px;font-weight:500}
+nav.scroll a:hover,nav.scroll a:focus-visible{background:var(--code)}
+@media(max-width:900px){nav.scroll{position:static}}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+section{border-top:1px solid var(--line)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px;align-items:start}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:start;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:13px}
+.tw{overflow-x:auto}
+figure{margin:18px 0 30px}
+figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
+.svgw{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:10px}
+.svgw svg{display:block;max-width:100%;height:auto;margin:0 auto}
+.m{display:inline-block;min-width:58px;text-align:center;font:600 12.5px/1 "JetBrains Mono",monospace;padding:6px 7px;border-radius:5px;color:#10223a}
+.GET{background:#4fb3e8}.POST{background:#ff7a1a}.PATCH{background:#ffd166}.PUT{background:#ffd166}.DELETE{background:#ff6b78}
+.ep{border:1px solid var(--line);border-radius:10px;padding:16px;margin:14px 0;background:var(--card)}
+.eph{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.eph code{font-size:15px;background:none;padding:0;font-weight:500}
+.eph .t{font-weight:600}
+.tag{font-size:12.5px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.tag.new{border-color:var(--org);color:light-dark(#b34d00,#ffa060)}
+.ep>p{margin:10px 0 0;color:var(--mute);font-size:15px}
+.ep .io{margin-top:12px}
+.lbl{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--mute);margin:0 0 4px}
+.cp{font:500 12.5px Inter,sans-serif;background:none;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:4px 10px;min-height:30px;cursor:pointer}
+.cp:focus-visible,nav a:focus-visible{outline:2px solid var(--org);outline-offset:2px}
+.q{font-size:14px;margin-top:10px}
+.q td,.q th{padding:5px 8px}
+.err{font-size:13.5px;margin-top:10px;color:var(--mute)}
+.err code{color:var(--red)}
+.note{border-inline-start:3px solid var(--org);padding:2px 0 2px 14px;margin:14px 0;max-width:80ch}
+.small{font-size:13px;color:var(--mute)}
+@media(max-width:600px){.track{grid-template-columns:1fr}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band hero">
+<div class="in">
+<h1>Keeto POS API contract</h1>
+<p class="lead">One API under <code>/api/pos</code> runs takeaway, delivery and dine-in from the cashier's screen. The server prices every order, every order belongs to an open cash-register session, and kitchen tickets print in rounds.</p>
+<div class="facts">
+<div><b>v1.0</b>draft for review</div>
+<div><b>48</b>endpoints in 11 groups</div>
+<div><b>3</b>order types, one order model</div>
+<div><b>8</b>new tables, all additive</div>
+</div>
+<div class="tracks" aria-label="Order status path for each order type">
+<div class="track"><b>Takeaway</b><div class="steps"><span class="st">cart ⇄ held</span><span class="ar">→</span><span class="st k">paid</span><span class="ar">→</span><span class="st">accepted</span><span class="ar">→</span><span class="st">preparing</span><span class="ar">→</span><span class="st">ready</span><span class="ar">→</span><span class="st">completed</span></div></div>
+<div class="track"><b>Delivery</b><div class="steps"><span class="st">cart ⇄ held</span><span class="ar">→</span><span class="st">accepted</span><span class="ar">→</span><span class="st">preparing</span><span class="ar">→</span><span class="st">ready</span><span class="ar">→</span><span class="st">out_for_delivery</span><span class="ar">→</span><span class="st">delivered</span><span class="ar">→</span><span class="st k">cash collected</span><span class="ar">→</span><span class="st">completed</span></div></div>
+<div class="track"><b>Dine-in</b><div class="steps"><span class="st">open</span><span class="ar">→</span><span class="st">round 1, 2, n</span><span class="ar">→</span><span class="st">billing</span><span class="ar">→</span><span class="st k">paid</span><span class="ar">→</span><span class="st">completed</span></div></div>
+<small>Orange marks where the money moves. A takeaway or delivery cart lives on the server and can be held while the customer waits, then resumed on any terminal. Any status before completed can go to cancelled; completed can go to refunded.</small>
+</div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#rules">Conventions</a><a href="#flows">Flows</a><a href="#states">Status rules</a><a href="#reference">Endpoints</a><a href="#models">Models</a><a href="#errors">Errors</a><a href="#events">Realtime</a><a href="#schema">DB changes</a>
+</nav>
+
+<section id="rules" class="band"><div class="in">
+<h2>Conventions follow the existing Keeto API</h2>
+<p>Same envelope, error shape and pagination as the rest of <code>Keeto_Restaurant_User</code>. What's new: an <code>Idempotency-Key</code> on every write that moves money, and a machine-readable <code>details.reason</code> on business errors.</p>
+<div class="grid2">
+<div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Item</th><th>Rule</th></tr></thead>
+<tbody>
+<tr><td>Base URL</td><td><code>{host}/api/pos</code>. Mounted beside the current POS routes.</td></tr>
+<tr><td>Auth</td><td><code>Authorization: Bearer &lt;token&gt;</code> from <code>POST /auth/login</code>. Roles <code>owner, subadmin, branch_manager, staff</code>, as today.</td></tr>
+<tr><td>Language</td><td><code>Accept-Language: ar | en | fr</code>. Names come back translated.</td></tr>
+<tr><td>Idempotency</td><td><code>Idempotency-Key: &lt;uuid&gt;</code>, required on cart checkout, dine-in order create, payments, refunds and cash collection. The same key returns the first result and never charges twice. Stored in <code>orders.idempotency_key</code>, which exists already.</td></tr>
+<tr><td>Device</td><td><code>X-Device-Id</code>, to tie a session to one terminal.</td></tr>
+<tr><td>Money</td><td>Decimal strings with 2 places, such as <code>"125.50"</code>. Never floats. Branch currency comes from bootstrap.</td></tr>
+<tr><td>IDs and time</td><td>UUID strings. Timestamps in ISO 8601 UTC; the app shows branch time.</td></tr>
+<tr><td>Scope</td><td><code>restaurantId</code> and <code>branchId</code> come from the token, never from the body.</td></tr>
+<tr><td>Pricing</td><td>The server is the source of truth and uses <code>channel = pos</code> prices. Every cart and order change returns fresh totals; the app shows them and never totals by itself.</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<div class="lbl"><span>Success envelope (lists add pagination)</span><button class="cp" data-c="env1">Copy</button></div>
+<pre id="env1"><code>{
+  "success": true,
+  "data": {
+    "message": "Orders fetched successfully",
+    "data": [ ... ],
+    "pagination": { "page": 1, "limit": 20, "totalItems": 134, "totalPages": 7 }
+  }
+}</code></pre>
+<div class="lbl" style="margin-top:14px"><span>Error envelope</span><button class="cp" data-c="env2">Copy</button></div>
+<pre id="env2"><code>{
+  "success": false,
+  "error": {
+    "code": 409,
+    "message": "Table T5 is already occupied",
+    "details": { "reason": "TABLE_OCCUPIED", "orderId": "8c1e…" }
+  }
+}</code></pre>
+</div>
+</div>
+</div></section>
+
+<section id="flows" class="band"><div class="in">
+<h2>Five flows, all starting from an open session</h2>
+<p>Solid arrows are API calls from the POS app. Dashed arrows are responses or realtime events. Boxes on a lane are what that side does on its own.</p>
+<div id="seqs"></div>
+</div></section>
+
+<section id="states" class="band"><div class="in">
+<h2>The server enforces allowed status changes per type</h2>
+<p><code>PATCH /orders/:id/status</code> rejects anything not in this table with <code>INVALID_TRANSITION</code>. Payment and cash collection don't set status directly; the server moves the order when the balance reaches zero.</p>
+<figure>
+<div class="svgw" id="sm"></div>
+<figcaption>Status machine. Grey states are shared; each type uses only its own path. A dine-in order stays <code>open</code> while rounds are added, and goes to <code>billing</code> when the check prints.</figcaption>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th>From</th><th>Takeaway</th><th>Delivery</th><th>Dine-in</th></tr></thead>
+<tbody id="tt"></tbody></table></div>
+<h3>Cart statuses (takeaway and delivery, before the order exists)</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th>Status</th><th>Meaning</th><th>Can go to</th></tr></thead>
+<tbody>
+<tr><td><code>active</code></td><td>Being built, locked to one terminal</td><td>held, converted, abandoned</td></tr>
+<tr><td><code>held</code></td><td>Saved and unlocked; the customer is waiting</td><td>active (resume), abandoned, expired</td></tr>
+<tr><td><code>converted</code></td><td>Checked out; <code>orderId</code> is set. Final.</td><td>—</td></tr>
+<tr><td><code>abandoned</code></td><td>Customer left; reason kept. Final.</td><td>—</td></tr>
+<tr><td><code>expired</code></td><td>Held longer than the branch limit (setting <code>heldCartTtlHours</code>, default 12). Final.</td><td>—</td></tr>
+</tbody></table></div>
+<p class="note">An active cart whose terminal is silent for 10 minutes unlocks by itself, so a crashed terminal never traps a cart. Held carts carry over when the session closes; they belong to the branch, not to one cashier.</p>
+<p class="note">A completed takeaway or dine-in order must have <code>paymentStatus = paid</code>. A delivery order paid in cash becomes <code>completed</code> only after <code>collect-cash</code>.</p>
+</div></section>
+
+<section id="reference" class="band"><div class="in">
+<h2>Endpoint reference</h2>
+<p>Paths are relative to <code>/api/pos</code>. <span class="tag">exists</span> is live today; <span class="tag new">new</span> is to build. Example values are illustrative.</p>
+<div class="scroll" style="display:flex;gap:6px;margin:10px 0 4px" id="gl"></div>
+<div id="ref"></div>
+</div></section>
+
+<section id="models" class="band"><div class="in">
+<h2>Data models returned by the API</h2>
+<p>Field lists for the main objects. Money fields are decimal strings.</p>
+<div class="grid2" id="mods"></div>
+</div></section>
+
+<section id="errors" class="band"><div class="in">
+<h2>Business errors carry a reason code the app can switch on</h2>
+<p>Show <code>error.message</code> to the user and branch on <code>error.details.reason</code>. Validation errors stay as they are today (400 with zod details).</p>
+<div class="tw"><table class="stack"><thead><tr><th>HTTP</th><th>Reason</th><th>When</th><th>App should</th></tr></thead><tbody id="errs"></tbody></table></div>
+<h3>Permissions checked by the server</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Permission</th><th>Guards</th></tr></thead><tbody id="perms"></tbody></table></div>
+</div></section>
+
+<section id="events" class="band"><div class="in">
+<h2>Realtime keeps every terminal in step</h2>
+<p>Socket.IO is already in <code>package.json</code>. Each terminal joins room <code>branch:{branchId}</code> after login. FCM to the cashier token is the fallback when the socket is down. Events carry ids and the new state; the app refetches details when it needs them.</p>
+<div class="tw"><table class="stack"><thead><tr><th>Event</th><th>Payload</th><th>Fired when</th></tr></thead><tbody id="evs"></tbody></table></div>
+</div></section>
+
+<section id="schema" class="band"><div class="in">
+<h2>Database changes are all additive</h2>
+<p>No existing column changes meaning, and online checkout and shared pricing stay untouched. POS gets its own controller and reuses <code>pricing.helper</code> and <code>tax.helper</code> with <code>channel = "pos"</code>.</p>
+<div class="tw"><table class="stack"><thead><tr><th>Table</th><th>Change</th><th>Why</th></tr></thead><tbody id="db"></tbody></table></div>
+<p class="note">Decide before migrating: <code>orders.user_id</code> is NOT NULL today. Either make it nullable for walk-ins, or create a user from the customer phone, as the online guest flow does. The contract works with both; <code>customerId</code> stays optional for takeaway and dine-in.</p>
+<h3>Build order</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Phase</th><th>Scope</th><th>Endpoint groups</th></tr></thead><tbody>
+<tr><td>1</td><td>Sessions, carts and takeaway</td><td>Auth, Bootstrap, Sessions, Carts (with hold and resume), Orders (list, status), Payments, Printing</td></tr>
+<tr><td>2</td><td>Delivery</td><td>Customers, delivery quote, Delivery (assign, collect cash)</td></tr>
+<tr><td>3</td><td>Dine-in</td><td>Tables, rounds (items, send-to-kitchen), move, merge, split, print check</td></tr>
+<tr><td>4</td><td>Control and reports</td><td>Void, manual discount, cancel, refund, X and Z reports, realtime events</td></tr>
+</tbody></table></div>
+<p class="small">Source: drafted from the Keeto_Restaurant_User schema (orders, order_items, hall_tables, captain_orders, cashiers, cashier_men, shifts, printers) as of 14 Dec 2026.</p>
+</div></section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const J=o=>esc(JSON.stringify(o,null,2));
+
+/* ---------- sequence diagrams ---------- */
+const flows=[
+{id:'f-shift',t:'Shift: log in, open the drawer, close with a count',lanes:['Cashier app','POS API','Printer'],cap:'No order endpoint works without an open session. Closing compares counted cash with expected cash and prints the Z slip.',m:[
+[0,1,'POST /auth/login'],[1,0,'token, user, branch','r'],
+[0,1,'GET /bootstrap'],[0,1,'GET /menu?updatedSince='],
+[0,1,'GET /sessions/current'],[1,0,'data: null (no session)','r'],
+[0,0,'Cashier counts opening cash','n'],
+[0,1,'POST /sessions/open'],[1,0,'session S-0142 open','r'],
+[0,0,'… take orders all shift …','n'],
+[0,1,'POST /sessions/:id/cash-movements'],
+[0,1,'GET /sessions/:id/summary'],[1,0,'expected cash, open orders','r'],
+[0,1,'POST /sessions/:id/close'],[1,0,'difference, print job','r'],
+[0,2,'Z report slip']]},
+{id:'f-take',t:'Takeaway: build the cart, check out with payment, print, call the number',lanes:['Cashier app','POS API','Kitchen printer','Customer'],cap:'The cart is saved on the server from the first item, and each change returns fresh totals. Takeaway is paid before cooking, so checkout and payment go in one call.',m:[
+[3,0,'Places order at counter','r'],
+[0,1,'POST /carts (takeaway)'],[1,0,'cart H-07, totals 0.00','r'],
+[0,1,'POST /carts/:id/items (each change)'],[1,0,'lines, tax, total','r'],
+[0,1,'POST /carts/:id/checkout + payments'],
+[1,1,'reprice, check session, cart → order','n'],
+[1,0,'#A-041 paid, printJobs','r'],
+[0,2,'kitchen ticket'],[0,3,'receipt + number'],
+[2,2,'Cooking','n'],
+[0,1,'PATCH /orders/:id/status ready'],
+[1,0,'order.updated','r'],[0,3,'Calls #A-041'],
+[0,1,'PATCH /orders/:id/status completed']]},
+{id:'f-del',t:'Delivery: find the customer, quote the zone, dispatch, collect cash',lanes:['Cashier app','POS API','Kitchen printer','Driver'],cap:'The address decides the zone and the delivery fee. Cash-on-delivery money enters the drawer only when the driver hands it over.',m:[
+[0,1,'GET /customers?phone='],[1,0,'customer + addresses (or empty)','r'],
+[0,1,'POST /customers, POST /customers/:id/addresses'],
+[0,1,'POST /delivery/quote'],[1,0,'zone, deliveryFee, ETA','r'],
+[0,1,'POST /carts (delivery, customer, address)'],
+[0,1,'POST /carts/:id/items'],[1,0,'totals incl. delivery fee','r'],
+[0,1,'POST /carts/:id/checkout (unpaid, COD)'],[1,0,'#D-112 accepted, printJobs','r'],
+[0,2,'kitchen ticket'],
+[0,1,'PATCH /orders/:id/status ready'],
+[0,1,'POST /orders/:id/assign'],[1,3,'order.assigned (FCM)','r'],
+[3,1,'picked up → out_for_delivery → delivered'],
+[1,0,'order.updated','r'],
+[3,0,'Returns with cash','r'],
+[0,1,'POST /orders/:id/collect-cash'],[1,0,'paid, completed, drawer +','r']]},
+{id:'f-hold',t:'Hold and resume: the customer steps aside, the next one is served',lanes:['Terminal 1','POS API','Terminal 2','Customer A'],cap:'Holding saves the cart and unlocks it. Any terminal of the branch can resume it; only one terminal can edit an active cart at a time. Prices are checked again on resume.',m:[
+[0,1,'POST /carts + items'],[1,0,'cart H-07 active, locked to T1','r'],
+[3,0,'"Wait, let me ask my friend"','r'],
+[0,1,'POST /carts/:id/hold {label}'],[1,0,'H-07 held, unlocked','r'],
+[1,2,'cart.updated (held list)','r'],
+[0,0,'Serves customer B with a new cart','n'],
+[3,2,'Comes back to another counter','r'],
+[2,1,'GET /carts?status=held'],[1,2,'H-07 "Blue shirt", 3 items','r'],
+[2,1,'POST /carts/:id/resume'],
+[1,1,'lock to T2, reprice items','n'],
+[1,2,'cart active, priceChanged: false','r'],
+[2,1,'POST /carts/:id/items (adds a drink)'],
+[2,1,'POST /carts/:id/checkout + payments'],[1,2,'order #A-044, printJobs','r']]},
+{id:'f-dine',t:'Dine-in: open the table, send rounds, print the check, settle',lanes:['Cashier / captain','POS API','Kitchen printer','Guest table'],cap:'Each send-to-kitchen prints only items not sent before. The table frees itself when the balance hits zero.',m:[
+[0,1,'GET /tables'],[1,0,'table map with states','r'],
+[0,1,'POST /orders (dine_in, tableId, guests)'],[1,0,'order open, table occupied','r'],
+[0,1,'POST /orders/:id/items'],
+[0,1,'POST /orders/:id/send-to-kitchen'],[1,0,'round 1 print job','r'],[0,2,'round 1 ticket'],
+[3,0,'Orders more','r'],
+[0,1,'POST /orders/:id/items + send-to-kitchen'],[0,2,'round 2 ticket (new items only)'],
+[3,0,'Asks for the bill','r'],
+[0,1,'POST /orders/:id/print-check'],[1,0,'status billing','r'],[0,3,'printed check'],
+[0,1,'POST /orders/:id/split (optional)'],
+[0,1,'POST /orders/:id/payments'],
+[1,1,'balance 0 → completed, table free','n'],
+[1,0,'table.updated','r']]}
+];
+const seq=f=>{
+const L=f.lanes.length,gap=210,x0=100,W=x0*2+gap*(L-1),rh=36,top=56;
+const X=i=>x0+i*gap;const H=top+f.m.length*rh+24;
+let s=`<svg viewBox="0 0 ${W} ${H}" width="${W}" role="img" aria-label="${esc(f.t)}" font-family="Inter,sans-serif" font-size="12.5"><defs><marker id="a${f.id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>`;
+f.lanes.forEach((n,i)=>{s+=`<rect x="${X(i)-78}" y="8" width="156" height="30" rx="6" fill="var(--sky)" /><text x="${X(i)}" y="28" text-anchor="middle" font-weight="600" fill="var(--skyink)">${esc(n)}</text><line x1="${X(i)}" y1="38" x2="${X(i)}" y2="${H-8}" stroke="var(--line)" stroke-width="2"/>`});
+f.m.forEach(([a,b,t,k],j)=>{const y=top+j*rh+14;
+if(a===b){const w=Math.min(gap*1.7,t.length*6.7+20);s+=`<rect x="${X(a)-w/2}" y="${y-12}" width="${w}" height="24" rx="5" fill="var(--card)" stroke="${k==='n'&&a===1?'var(--org)':'var(--line)'}"/><text x="${X(a)}" y="${y+4}" text-anchor="middle" fill="var(--mute)">${esc(t)}</text>`;return}
+const x1=X(a),x2=X(b),dir=x2>x1?1:-1,mid=(x1+x2)/2;
+s+=`<line x1="${x1+dir*4}" y1="${y+6}" x2="${x2-dir*6}" y2="${y+6}" stroke="currentColor" stroke-width="1.6" ${k==='r'?'stroke-dasharray="5 4" opacity=".75"':''} marker-end="url(#a${f.id})"/><text x="${mid}" y="${y}" text-anchor="middle" fill="currentColor" ${k==='r'?'opacity=".8"':'font-weight="500"'}>${esc(t)}</text>`});
+return s+'</svg>'};
+document.getElementById('seqs').innerHTML=flows.map(f=>`<h3 id="${f.id}">${esc(f.t)}</h3><figure><div class="svgw">${seq(f)}</div><figcaption>${esc(f.cap)}</figcaption></figure>`).join('');
+
+/* ---------- state machine ---------- */
+{
+const N={open:[90,60],accepted:[90,170],preparing:[290,170],ready:[490,170],out_for_delivery:[700,110],delivered:[900,110],billing:[290,60],completed:[900,230],cancelled:[490,300],refunded:[900,330]};
+const C={open:'d',billing:'d',out_for_delivery:'v',delivered:'v'};
+const E=[['open','billing','print check','d'],['billing','open','add items','d'],['billing','completed','paid','d'],['accepted','preparing','',''],['preparing','ready','',''],['ready','completed','takeaway','t'],['ready','out_for_delivery','assign + pick up','v'],['out_for_delivery','delivered','',''],['delivered','completed','cash collected','v'],['preparing','cancelled','cancel','x'],['completed','refunded','refund','x']];
+const col={d:'#ff7a1a',v:'#4fb3e8',t:'currentColor',x:'var(--red)','':'currentColor'};
+let s=`<svg viewBox="0 0 1000 370" width="1000" role="img" aria-label="Order status machine for takeaway, delivery and dine-in" font-family="Inter,sans-serif" font-size="13"><defs><marker id="sma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>`;
+const bw=150,bh=36;
+E.forEach(([a,b,t,k])=>{let [x1,y1]=N[a],[x2,y2]=N[b];const dx=x2-x1,dy=y2-y1;
+const ex=Math.abs(dx)*bh>Math.abs(dy)*bw;const sx=ex?Math.sign(dx)*bw/2:dx*(bh/2)/Math.abs(dy||1),sy=ex?dy*(bw/2)/Math.abs(dx||1):Math.sign(dy)*bh/2;
+let ax=x1+sx,ay=y1+sy,bx=x2-sx,by=y2-sy;
+if(a==='billing'&&b==='open'){ay+=10;by+=10}if(a==='open'&&b==='billing'){ay-=10;by-=10}
+s+=`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${col[k]}" stroke-width="2" marker-end="url(#sma)"/>`;
+if(t)s+=`<text x="${(ax+bx)/2}" y="${(ay+by)/2-7}" text-anchor="middle" fill="currentColor" font-size="12">${esc(t)}</text>`});
+s+=`<text x="490" y="250" text-anchor="middle" fill="var(--mute)" font-size="12">any state before completed → cancelled</text>`;
+Object.entries(N).forEach(([n,[x,y]])=>{const k=C[n];s+=`<rect x="${x-bw/2}" y="${y-bh/2}" width="${bw}" height="${bh}" rx="18" fill="var(--card)" stroke="${k?col[k]:'var(--mute)'}" stroke-width="2"/><text x="${x}" y="${y+4.5}" text-anchor="middle" fill="currentColor" font-weight="500">${n}</text>`});
+s+=`<text x="10" y="358" fill="currentColor" font-size="12"><tspan fill="#ff7a1a">━ dine-in</tspan>   <tspan fill="#4fb3e8">━ delivery</tspan>   ━ shared / takeaway</text>`;
+document.getElementById('sm').innerHTML=s+'</svg>';
+}
+const T=[['open','—','—','billing, cancelled'],['billing','—','—','open (items added), completed (paid), cancelled'],['accepted','preparing, cancelled','preparing, cancelled','—'],['preparing','ready, cancelled','ready, cancelled','—'],['ready','completed (must be paid)','out_for_delivery','—'],['out_for_delivery','—','delivered','—'],['delivered','—','completed (via collect-cash or prepaid)','—'],['completed','refunded','refunded','refunded']];
+document.getElementById('tt').innerHTML=T.map(r=>`<tr>${r.map((c,i)=>`<td>${i?esc(c):`<code>${esc(c)}</code>`}</td>`).join('')}</tr>`).join('');
+
+/* ---------- endpoints ---------- */
+const item={foodId:'f2a9…',quantity:2,variations:[{variationId:'v1…',optionIds:['o3…']}],addons:[{addonId:'ad7…',quantity:1}],noteItemIds:['n4…'],note:'No onion'};
+const totals={subtotal:'230.00',discountAmount:'23.00',serviceCharge:'0.00',deliveryFee:'0.00',taxAmount:'28.98',includedTaxAmount:'0.00',totalAmount:'235.98'};
+const orderObj={id:'8c1e…',orderNumber:'A-041',orderType:'takeaway',orderSource:'pos',status:'accepted',paymentStatus:'paid',sessionId:'s19…',cashierManId:'cm2…',customer:{id:'u77…',name:'Mona Adel',phone:'0100 555 0123'},items:[{id:'oi1…',foodId:'f2a9…',name:'Chicken shawarma',quantity:2,unitPrice:'95.00',lineTotal:'230.00',round:1,sentAt:'2026-12-14T10:02:11Z',voidedQuantity:0}],...totals,paidAmount:'235.98',balance:'0.00',payments:[{id:'p1…',method:'Cash',amount:'250.00',change:'14.02'}],createdAt:'2026-12-14T10:02:10Z'};
+const cartObj={id:'ct1…',label:'H-07',status:'active',orderType:'takeaway',lockedBy:{cashierManId:'cm2…',deviceId:'POS-1'},customer:null,addressId:null,couponCode:'WELCOME10',items:[{id:'ci1…',foodId:'f2a9…',name:'Chicken shawarma',quantity:2,unitPrice:'115.00',lineTotal:'230.00',variations:[{variationId:'v1…',optionIds:['o3…']}],addons:[{addonId:'ad7…',quantity:1}],note:'No onion'}],...totals,expiresAt:'2026-12-14T22:00:00Z',updatedAt:'2026-12-14T10:03:40Z'};
+const pj={printJobs:[{id:'pj1…',printerId:'pr1…',type:'kitchen',round:1},{id:'pj2…',printerId:'pr2…',type:'receipt'}]};
+const G=[
+{id:'g-auth',t:'Auth',d:'Cashier login reuses the unified restrauntadmin account with type cashier.',e:[
+{m:'POST',p:'/auth/login',t:'Log in a cashier',s:'exists',d:'Returns a JWT and the branch the cashier belongs to.',req:{email:'cashier@branch.com',password:'••••••',fcmToken:'fcm…'},res:{token:'eyJhbGci…',user:{id:'ra1…',name:'Ahmed',type:'cashier',restaurantId:'r1…',branchId:'b1…',permissions:['pos.order.void']},restaurant:{name:'Keeto Grill'},branch:{name:'Nasr City',nameAr:'مدينة نصر'}},er:['401 Invalid Credentials','401 account or restaurant inactive']},
+{m:'GET',p:'/auth/me',t:'Current user and open session',s:'new',d:'Used on app start to restore state after a restart.',res:{user:{id:'ra1…',name:'Ahmed',permissions:['…']},currentSessionId:'s19…'}},
+{m:'POST',p:'/auth/logout',t:'Log out',s:'new',d:'Removes the FCM token. Does not close the session.',req:{fcmToken:'fcm…'},res:{message:'Logged out'}}]},
+{id:'g-boot',t:'Bootstrap',d:'Everything the terminal caches at start. Refresh menu with updatedSince for a delta.',e:[
+{m:'GET',p:'/bootstrap',t:'Load branch setup',s:'new',d:'Settings, cash points, payment methods, printers, shifts, captains, reasons and note groups in one call.',res:{branch:{id:'b1…',name:'Nasr City',currency:'EGP',timezone:'Africa/Cairo'},settings:{taxMode:'exclude',orderTypes:{takeaway:{enabled:true,serviceCharge:null},delivery:{enabled:true,serviceCharge:null},dine_in:{enabled:true,serviceCharge:{type:'percentage',value:'12.00'}}}},cashPoints:[{id:'c1…',name:'Front counter',inUse:false}],paymentMethods:[{id:'pm1…',name:'Cash',type:'cash'},{id:'pm2…',name:'Card',type:'card',requiresReference:true}],printers:[{id:'pr1…',name:'Grill',type:'network',ip:'192.168.1.40',port:9100,role:'kitchen',categoryIds:['cat3…']},{id:'pr2…',name:'Counter',role:'receipt'}],shifts:[{id:'sh1…',name:'Morning',from:'08:00:00',to:'16:00:00'}],captains:[{id:'cp1…',name:'Karim',hallIds:['h1…']}],cancelReasons:[{id:'rs1…',title:'Customer changed mind'}],noteGroups:[{id:'ng1…',name:'Spice',items:[{id:'n4…',name:'Extra spicy'}]}]}},
+{m:'GET',p:'/menu',t:'Load POS menu',s:'new',d:'Categories and foods with POS channel prices, variations, add-ons, offers and availability.',q:[['updatedSince','ISO time','Return only changes since then'],['lang','ar|en|fr','Optional, else Accept-Language']],res:{version:'2026-12-14T09:10:00Z',categories:[{id:'cat3…',name:'Grill',sort:1}],foods:[{id:'f2a9…',categoryId:'cat3…',name:'Chicken shawarma',price:'95.00',soldBy:'unit',available:true,variations:[{id:'v1…',name:'Size',required:true,multi:false,options:[{id:'o3…',name:'Large',price:'20.00'}]}],addons:[{id:'ad7…',name:'Extra garlic',price:'10.00'}],noteGroupIds:['ng1…'],offer:null}],deleted:{foodIds:[]}}}]},
+{id:'g-sess',t:'Sessions',d:'A register session is one cashier on one cash point for one shift. Every order and cash movement links to it.',e:[
+{m:'GET',p:'/sessions/current',t:'Get my open session',s:'new',d:'Returns data: null when no session is open.',res:{id:'s19…',number:'S-0142',status:'open',cashPointId:'c1…',shiftId:'sh1…',openingCash:'500.00',openedAt:'2026-12-14T08:01:00Z'}},
+{m:'POST',p:'/sessions/open',t:'Open a session',s:'new',d:'One open session per cashier and per cash point.',req:{cashPointId:'c1…',shiftId:'sh1…',openingCash:'500.00'},res:{id:'s19…',number:'S-0142',status:'open',openingCash:'500.00',openedAt:'2026-12-14T08:01:00Z'},er:['409 SESSION_ALREADY_OPEN','409 CASH_POINT_IN_USE']},
+{m:'POST',p:'/sessions/:id/cash-movements',t:'Cash in or out of the drawer',s:'new',perm:'pos.drawer.cash_movement',d:'For petty cash and expenses. Recorded against the session.',req:{type:'out',amount:'150.00',reason:'Bought ice',expenseCategoryId:'ec2…'},res:{id:'cmv1…',type:'out',amount:'150.00',createdAt:'2026-12-14T12:30:00Z'}},
+{m:'GET',p:'/sessions/:id/summary',t:'X report (mid-shift)',s:'new',d:'Live totals. Does not close anything.',res:{openingCash:'500.00',sales:{count:84,gross:'14210.00',discounts:'320.00',serviceCharge:'410.00',tax:'1890.00',net:'16190.00'},byOrderType:[{orderType:'takeaway',count:40,total:'5200.00'},{orderType:'delivery',count:22,total:'4300.00'},{orderType:'dine_in',count:22,total:'6690.00'}],byPaymentMethod:[{name:'Cash',total:'9100.00'},{name:'Card',total:'7090.00'}],cash:{opening:'500.00',cashSales:'8880.00',deliveryCashCollected:'220.00',cashIn:'0.00',cashOut:'150.00',refunds:'0.00',expected:'9450.00'},openOrders:3,uncollectedDeliveryCash:'340.00'}},
+{m:'POST',p:'/sessions/:id/close',t:'Close with a cash count',s:'new',perm:'pos.session.close',d:'Fails while orders are open unless they are handed to another open session.',req:{countedCash:'9435.00',note:'15 short, checked twice',transferOpenOrdersToSessionId:null},res:{status:'closed',expectedCash:'9450.00',countedCash:'9435.00',difference:'-15.00',closedAt:'2026-12-14T16:05:00Z',printJobs:[{id:'pj9…',type:'z_report'}]},er:['409 OPEN_ORDERS_EXIST','409 UNCOLLECTED_DELIVERY_CASH']}]},
+{id:'g-cust',t:'Customers',d:'Phone-first lookup for delivery, and optional for takeaway and dine-in.',e:[
+{m:'GET',p:'/customers',t:'Search by phone or name',s:'new',q:[['phone','string','At least 4 digits, prefix match'],['search','string','Name'],['page, limit','int','Default 1, 20']],res:{data:[{id:'u77…',name:'Mona Adel',phone:'0100 555 0123',ordersCount:12,lastOrderAt:'2026-12-01T19:20:00Z',points:340}],pagination:{page:1,limit:20,totalItems:1,totalPages:1}}},
+{m:'POST',p:'/customers',t:'Create a customer',s:'new',d:'409 returns the existing id in details so the app can select it.',req:{name:'Mona Adel',phone:'0100 555 0123'},res:{id:'u77…',name:'Mona Adel',phone:'0100 555 0123'},er:['409 PHONE_EXISTS']},
+{m:'GET',p:'/customers/:id/addresses',t:'List saved addresses',s:'new',res:[{id:'ad1…',title:'Home',street:'Abbas El Akkad',number:'12',floor:'3',lat:30.06,lng:31.34,zoneId:'z4…'}]},
+{m:'POST',p:'/customers/:id/addresses',t:'Add an address',s:'new',d:'Same fields as guestAddress in online checkout.',req:{title:'Work',street:'Makram Ebeid',number:'40',floor:'5',apartment:'12',landmark:'Near City Stars',lat:30.07,lng:31.35},res:{id:'ad2…',zoneId:'z4…'}},
+{m:'POST',p:'/delivery/quote',t:'Check zone and delivery fee',s:'new',d:'Reuses the zone helper and restaurant zone delivery fees.',req:{addressId:'ad2…'},res:{deliverable:true,zoneId:'z4…',deliveryFee:'25.00',estimatedMinutes:40},er:['422 OUT_OF_ZONE']}]},
+{id:'g-cart',t:'Carts',d:'Takeaway and delivery carts are saved on the server in pos_carts, separate from the customer app cart. Each change returns the full cart with fresh totals. Hold a cart when the customer steps aside; any terminal of the branch can resume it. One terminal at a time can edit an active cart.',e:[
+{m:'POST',p:'/carts',t:'Start a cart',s:'new',d:'Gets a short daily label (H-07) to call the customer by. Customer and address can be set now or later.',req:{orderType:'takeaway',customerId:null,addressId:null},res:cartObj,er:['409 SESSION_NOT_OPEN']},
+{m:'GET',p:'/carts',t:'List carts',s:'new',d:'The held list every terminal shows. Active carts of other terminals are listed read-only.',q:[['status','csv','active,held (default held)'],['mine','bool','Only carts I created'],['search','string','Label, customer name or phone']],res:{data:[{id:'ct1…',label:'H-07',holdLabel:'Blue shirt',status:'held',orderType:'takeaway',itemsCount:3,totalAmount:'235.98',heldAt:'2026-12-14T10:05:00Z',heldBy:'Ahmed'}],pagination:{page:1,limit:20,totalItems:1,totalPages:1}}},
+{m:'GET',p:'/carts/:id',t:'Cart details',s:'new',res:cartObj},
+{m:'PATCH',p:'/carts/:id',t:'Change cart details',s:'new',d:'Order type, customer, address, coupon or note. Switching to delivery needs an address in the zone; the delivery fee is added.',req:{orderType:'delivery',customerId:'u77…',addressId:'ad2…',couponCode:'WELCOME10',note:'Ring twice'},res:{...cartObj,orderType:'delivery',deliveryFee:'25.00'},er:['409 CART_LOCKED','422 OUT_OF_ZONE','422 COUPON_INVALID']},
+{m:'POST',p:'/carts/:id/items',t:'Add items',s:'new',d:'Priced by the server at POS channel prices. The same food with the same options and note merges into one line.',req:{items:[item]},res:cartObj,er:['409 CART_LOCKED','409 CART_NOT_ACTIVE','422 FOOD_UNAVAILABLE']},
+{m:'PATCH',p:'/carts/:id/items/:itemId',t:'Change an item',s:'new',d:'Quantity, options or note. Quantity 0 removes the line.',req:{quantity:3,note:'No onion'},res:cartObj,er:['409 CART_LOCKED']},
+{m:'DELETE',p:'/carts/:id/items/:itemId',t:'Remove an item',s:'new',d:'Kept in the cart history for audit.',res:cartObj},
+{m:'POST',p:'/carts/:id/hold',t:'Hold the cart',s:'new',d:'Saves and unlocks the cart so the terminal is free for the next customer. The hold label describes the customer.',req:{holdLabel:'Blue shirt',note:'Waiting for a friend'},res:{id:'ct1…',label:'H-07',status:'held',heldAt:'2026-12-14T10:05:00Z'},er:['409 CART_EMPTY','409 CART_LOCKED']},
+{m:'POST',p:'/carts/:id/resume',t:'Resume a held cart',s:'new',d:'Locks the cart to this terminal and reprices every line. priceChanged and warnings tell the cashier what moved.',res:{...cartObj,status:'active',priceChanged:true,warnings:[{itemId:'ci1…',reason:'PRICE_CHANGED',oldUnitPrice:'110.00',newUnitPrice:'115.00'},{itemId:'ci2…',reason:'FOOD_UNAVAILABLE'}]},er:['409 CART_LOCKED (active on another terminal)','409 CART_CONVERTED']},
+{m:'POST',p:'/carts/:id/checkout',t:'Turn the cart into an order',s:'new',d:'Header Idempotency-Key required. Reprices, checks the session, creates the order, sends round 1 to the kitchen and marks the cart converted. Takeaway sends payments here; delivery may be unpaid (cash on delivery).',req:{expectedTotal:'235.98',payments:[{paymentMethodId:'pm1…',amount:'250.00',tendered:'250.00'}]},res:{cartId:'ct1…',order:orderObj,change:'14.02',...pj},er:['409 SESSION_NOT_OPEN','409 PRICE_CHANGED (expectedTotal differs)','409 CART_EMPTY','409 CART_CONVERTED','422 OUT_OF_ZONE','409 IDEMPOTENCY_CONFLICT']},
+{m:'DELETE',p:'/carts/:id',t:'Abandon a cart',s:'new',d:'The customer left. Marks the cart abandoned with a reason; nothing is deleted.',req:{reason:'Customer left'},res:{id:'ct1…',status:'abandoned'}}]},
+{id:'g-ord',t:'Orders',d:'One order model for all three types. Takeaway and delivery orders come from cart checkout; dine-in orders are opened here.',e:[
+{m:'POST',p:'/orders',t:'Open a dine-in order',s:'new',d:'Header Idempotency-Key required. Dine-in only: the open order is the table\'s cart. Takeaway and delivery orders are created by POST /carts/:id/checkout. Items are optional here and stay unsent until send-to-kitchen.',req:{orderType:'dine_in',tableId:'t5…',guests:3,captainId:'cp1…',customerId:null,items:[item],note:''},res:{...orderObj,orderNumber:'T-019',orderType:'dine_in',status:'open',paymentStatus:'unpaid',tableId:'t5…',guests:3,paidAmount:'0.00',balance:'235.98',payments:[]},er:['409 SESSION_NOT_OPEN','409 TABLE_OCCUPIED','409 IDEMPOTENCY_CONFLICT']},
+{m:'GET',p:'/orders',t:'List orders',s:'new',d:'Includes online orders for the branch when source=all, so the cashier can accept them.',q:[['status','csv','e.g. accepted,preparing'],['orderType','enum','takeaway|delivery|dine_in'],['source','enum','pos|online|all, default all'],['sessionId','uuid','Orders of one session'],['tableId','uuid',''],['search','string','Order number or phone'],['from, to','date',''],['page, limit','int','Default 1, 20']],res:{data:[{id:'8c1e…',orderNumber:'A-041',orderType:'takeaway',status:'ready',paymentStatus:'paid',totalAmount:'235.98',customerName:'Mona Adel',createdAt:'2026-12-14T10:02:10Z'}],pagination:{page:1,limit:20,totalItems:84,totalPages:5}}},
+{m:'GET',p:'/orders/:id',t:'Order details',s:'new',res:orderObj},
+{m:'POST',p:'/orders/:id/items',t:'Add items (new round)',s:'new',d:'Allowed while the order is open or billing (billing goes back to open). New items stay unsent until send-to-kitchen.',req:{items:[item]},res:{addedItemIds:['oi9…'],...totals}},
+{m:'PATCH',p:'/orders/:id/items/:itemId',t:'Change an unsent item',s:'new',req:{quantity:1,note:'Well done'},res:{id:'oi9…',quantity:1},er:['409 ITEM_ALREADY_SENT (use void)']},
+{m:'POST',p:'/orders/:id/items/:itemId/void',t:'Void a sent item',s:'new',perm:'pos.order.void',d:'Prints a void ticket to the same kitchen printer and logs who did it.',req:{quantity:1,reason:'Wrong item'},res:{voidedQuantity:1,...totals,printJobs:[{type:'void',printerId:'pr1…'}]}},
+{m:'POST',p:'/orders/:id/send-to-kitchen',t:'Send unsent items',s:'new',d:'Stamps sentAt and round on unsent items and returns one print job per kitchen printer, routed by category.',res:{round:2,items:[{id:'oi9…',name:'Mixed grill',quantity:1}],printJobs:[{id:'pj3…',printerId:'pr1…',type:'kitchen',round:2}]},er:['409 NOTHING_TO_SEND']},
+{m:'PATCH',p:'/orders/:id/status',t:'Move order status',s:'new',d:'Only transitions in the status table are accepted.',req:{status:'ready'},res:{id:'8c1e…',status:'ready'},er:['409 INVALID_TRANSITION','409 NOT_PAID (completed on unpaid order)']},
+{m:'POST',p:'/orders/:id/discount',t:'Manual discount',s:'new',perm:'pos.discount.manual',d:'Before any payment. Replaces a previous manual discount. Max percent from settings.',req:{type:'percentage',value:'10.00',reason:'Regular customer'},res:totals,er:['409 ALREADY_PAID','422 DISCOUNT_LIMIT']},
+{m:'POST',p:'/orders/:id/cancel',t:'Cancel an order',s:'new',perm:'pos.order.cancel',d:'Frees the table. If money was taken, the response says a refund is due.',req:{reasonId:'rs1…',reason:'Customer left'},res:{status:'cancelled',refundDue:'0.00',printJobs:[{type:'void'}]}},
+{m:'POST',p:'/orders/:id/refund',t:'Refund a completed order',s:'new',perm:'pos.order.refund',d:'Header Idempotency-Key required. Full amount or selected items. Cash refunds come out of the current session.',req:{items:[{orderItemId:'oi1…',quantity:1}],paymentMethodId:'pm1…',reason:'Cold food'},res:{refundId:'rf1…',amount:'115.00',paymentStatus:'partially_refunded'}}]},
+{id:'g-pay',t:'Payments',d:'Split tender and split checks. The server moves the order when the balance reaches zero.',e:[
+{m:'POST',p:'/orders/:id/payments',t:'Take payment',s:'new',d:'Header Idempotency-Key required. Cash may exceed the balance and returns change; other methods may not. Pass checkId to pay one check of a split.',req:{checkId:null,payments:[{paymentMethodId:'pm1…',amount:'200.00',tendered:'200.00'},{paymentMethodId:'pm2…',amount:'35.98',reference:'TRX-88123'}]},res:{paymentStatus:'paid',paidAmount:'235.98',balance:'0.00',change:'0.00',status:'completed',tableFreed:true,printJobs:[{type:'receipt'}]},er:['409 SESSION_NOT_OPEN','422 PAYMENT_EXCEEDS_BALANCE','422 REFERENCE_REQUIRED']},
+{m:'POST',p:'/orders/:id/split',t:'Split the bill',s:'new',d:'Equal parts, or by items. Calling again replaces unpaid checks.',req:{mode:'items',checks:[{items:[{orderItemId:'oi1…',quantity:1}]},{items:[{orderItemId:'oi1…',quantity:1},{orderItemId:'oi9…',quantity:1}]}]},res:{checks:[{id:'ck1…',label:'Check 1',total:'128.80',balance:'128.80'},{id:'ck2…',label:'Check 2',total:'312.40',balance:'312.40'}]},er:['422 SPLIT_QUANTITY_MISMATCH','409 ALREADY_PAID']}]},
+{id:'g-tab',t:'Tables',d:'Uses existing halls and hall_tables. Opening a table is POST /orders with orderType dine_in.',e:[
+{m:'GET',p:'/tables',t:'Table map',s:'new',d:'Captains see only their halls.',q:[['hallId','uuid','Optional']],res:{halls:[{id:'h1…',name:'Main hall',tables:[{id:'t5…',number:'T5',capacity:4,state:'occupied',order:{id:'9d2…',orderNumber:'T-019',guests:3,openedAt:'2026-12-14T13:10:00Z',totalAmount:'640.00',captainName:'Karim'}},{id:'t6…',number:'T6',capacity:2,state:'free',order:null}]}]}},
+{m:'POST',p:'/orders/:id/move-table',t:'Move to another table',s:'new',req:{toTableId:'t6…'},res:{tableId:'t6…'},er:['409 TABLE_OCCUPIED']},
+{m:'POST',p:'/orders/:id/merge',t:'Merge tables',s:'new',d:'Items of the source orders move into this one. Sources close as merged and their tables free.',req:{sourceOrderIds:['9d3…']},res:{id:'9d2…',mergedOrderIds:['9d3…'],...totals},er:['409 ALREADY_PAID']},
+{m:'POST',p:'/orders/:id/print-check',t:'Print the check',s:'new',d:'Pre-bill before payment. Moves the order to billing.',res:{status:'billing',printJobs:[{type:'check',printerId:'pr2…'}]}}]},
+{id:'g-del',t:'Delivery',d:'Reuses delivery_man and shipping company dispatch.',e:[
+{m:'GET',p:'/delivery-men',t:'Available drivers',s:'new',q:[['available','bool','Only drivers free now']],res:[{id:'dm3…',name:'Hassan',phone:'0111 555 0199',activeOrders:1,cashOnHand:'340.00'}]},
+{m:'POST',p:'/orders/:id/assign',t:'Assign driver or company',s:'new',d:'One of deliveryManId, shippingCompanyId or auto.',req:{deliveryManId:'dm3…'},res:{shippingStatus:'assigned',deliveryManId:'dm3…'},er:['409 INVALID_TRANSITION']},
+{m:'POST',p:'/orders/:id/collect-cash',t:'Collect cash from the driver',s:'new',d:'Header Idempotency-Key required. Sets isCashCollected, adds cash to the current session and completes the order.',req:{amount:'260.00',note:''},res:{isCashCollected:true,cashCollectedAt:'2026-12-14T15:20:00Z',status:'completed'},er:['409 CASH_ALREADY_COLLECTED','422 AMOUNT_MISMATCH (note required)']}]},
+{id:'g-print',t:'Printing',d:'The server builds print content; the app sends it to the printer. Reprints use the same call.',e:[
+{m:'GET',p:'/orders/:id/print',t:'Get print jobs',s:'new',q:[['type','enum','receipt|kitchen|check|void'],['round','int','For kitchen reprint']],res:{printJobs:[{printerId:'pr1…',type:'kitchen',copies:1,lines:[{text:'T-019 · Round 2 · T5',bold:true,size:2},{text:'1 x Mixed grill'},{text:'  – Well done'}]}]}}]},
+{id:'g-rep',t:'Reports',d:'X report lives under sessions. The day report sums all sessions of the branch.',e:[
+{m:'GET',p:'/reports/day',t:'Z report for a day',s:'new',perm:'pos.reports.view',q:[['date','YYYY-MM-DD','Branch local date']],res:{date:'2026-12-14',sessions:3,sales:{count:212,net:'41230.00'},byOrderType:[],byPaymentMethod:[],cashDifference:'-15.00',voids:{count:4,amount:'310.00'},refunds:{count:1,amount:'115.00'}}}]}
+];
+document.getElementById('gl').innerHTML=G.map(g=>`<a class="tag" style="text-decoration:none;padding:6px 12px" href="#${g.id}">${esc(g.t)}</a>`).join('');
+let n=0;
+const blk=(lab,o)=>{const id='c'+(n++);return `<div><div class="lbl"><span>${lab}</span><button class="cp" data-c="${id}">Copy</button></div><pre id="${id}"><code>${J(o)}</code></pre></div>`};
+document.getElementById('ref').innerHTML=G.map(g=>`<h3 id="${g.id}">${esc(g.t)}</h3><p class="small" style="font-size:15px">${esc(g.d)}</p>`+g.e.map(e=>`<div class="ep"><div class="eph"><span class="m ${e.m}">${e.m}</span><code>${esc(e.p)}</code><span class="t">${esc(e.t)}</span><span class="tag ${e.s==='new'?'new':''}">${e.s}</span>${e.perm?`<span class="tag">needs ${esc(e.perm)}</span>`:''}</div>${e.d?`<p>${esc(e.d)}</p>`:''}${e.q?`<div class="tw"><table class="q"><thead><tr><th>Query</th><th>Type</th><th>Notes</th></tr></thead><tbody>${e.q.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('')}</tbody></table></div>`:''}<div class="grid2 io">${e.req?blk('Request body',e.req):''}${e.res?blk('Response data',e.res):''}</div>${e.er?`<div class="err">Errors: ${e.er.map(x=>`<code>${esc(x)}</code>`).join(' ')}</div>`:''}</div>`).join('')).join('');
+
+/* ---------- models ---------- */
+const M=[
+['Order',[['orderNumber','string','Daily number with type prefix A-, D-, T-'],['orderType','enum','takeaway | delivery | dine_in'],['orderSource','enum','pos for POS orders'],['status','enum','see status rules'],['paymentStatus','enum','unpaid | partial | paid | partially_refunded | refunded'],['sessionId','uuid','register session that created it'],['cashierManId, captainId','uuid','who took it'],['tableId, guests','uuid, int','dine-in only'],['customerId, addressId, zoneId','uuid','delivery required, else optional'],['subtotal … totalAmount','money','server computed'],['paidAmount, balance','money','balance = total − paid'],['items, payments, checks','array','nested objects']]],
+['OrderItem',[['foodId, name','uuid, string','name snapshot at order time'],['quantity','int','or weight for sold-by-weight foods'],['unitPrice, lineTotal','money','POS channel price'],['variations, addons, noteItemIds','array','same shape as the request'],['round','int','null until sent'],['sentAt','time','null = not yet in kitchen'],['voidedQuantity, voidReason','int, string','kept for audit']]],
+['Payment',[['paymentMethodId','uuid','from bootstrap'],['amount','money','applied to the order'],['tendered, change','money','cash only'],['reference','string','card or wallet transaction id'],['checkId','uuid','when the bill is split'],['sessionId, createdBy','uuid','audit'],['kind','enum','payment | refund']]],
+['RegisterSession',[['number','string','S-0142'],['cashPointId, cashierManId, shiftId','uuid',''],['status','enum','open | closed'],['openingCash, expectedCash, countedCash, difference','money','difference = counted − expected'],['openedAt, closedAt','time',''],['note','string','required when difference ≠ 0']]],
+['PosCart',[['label','string','Daily short label, H-07'],['status','enum','active | held | converted | abandoned | expired'],['orderType','enum','takeaway | delivery'],['lockedBy','object | null','cashier and device editing it; null when held'],['holdLabel, note','string','who is waiting, e.g. Blue shirt'],['customerId, addressId, zoneId, couponCode','uuid, string','optional until checkout'],['items','array','same item shape as orders, server priced'],['subtotal … totalAmount','money','recalculated on every change'],['heldAt, expiresAt','time','expiry only while held'],['orderId','uuid','set when converted']]],
+['Table (map view)',[['number, capacity','string, int','from hall_tables'],['state','enum','free | occupied | billing | disabled'],['order','object | null','summary of the open order']]],
+['PrintJob',[['printerId','uuid','routed by category for kitchen'],['type','enum','kitchen | receipt | check | void | z_report'],['round','int','kitchen only'],['copies','int',''],['lines','array','text, align, bold, size']]]
+];
+document.getElementById('mods').innerHTML=M.map(([t,f])=>`<div><h3 style="margin-top:6px">${t}</h3><div class="tw"><table class="stack"><thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead><tbody>${f.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('')}</tbody></table></div></div>`).join('');
+
+/* ---------- errors, perms, events, db ---------- */
+const ER=[['409','SESSION_NOT_OPEN','Order, payment or cash call without an open session','Open the session screen'],['409','SESSION_ALREADY_OPEN','Opening a second session','Resume the returned session'],['409','CASH_POINT_IN_USE','Another cashier holds the cash point','Pick another cash point'],['409','OPEN_ORDERS_EXIST','Closing with open orders','List them, or transfer to a session'],['409','UNCOLLECTED_DELIVERY_CASH','Closing while drivers hold cash','Collect, or close with a manager'],['409','CART_LOCKED','Cart is active on another terminal','Show who has it; wait or ask them to hold'],['409','CART_NOT_ACTIVE','Editing a held cart without resuming','Call resume first'],['409','CART_EMPTY','Hold or checkout with no items','Add items or abandon'],['409','CART_CONVERTED','Cart already became an order','Open the returned orderId'],['409','TABLE_OCCUPIED','Opening or moving to a busy table','Refresh the table map'],['409','ITEM_ALREADY_SENT','Editing a sent item','Offer void instead'],['409','NOTHING_TO_SEND','Send with no new items','Ignore'],['409','INVALID_TRANSITION','Status change not allowed','Refresh the order'],['409','NOT_PAID','Completing an unpaid order','Open payment'],['409','ALREADY_PAID','Discount, merge or split after payment','Refund flow instead'],['409','PRICE_CHANGED','expectedTotal differs from the server total at checkout','Show the new total and confirm'],['409','IDEMPOTENCY_CONFLICT','Same key, different body','Generate a new key'],['422','FOOD_UNAVAILABLE','Item off or out of stock','Remove the item'],['422','OUT_OF_ZONE','Address outside delivery zones','Switch to takeaway or another address'],['422','PAYMENT_EXCEEDS_BALANCE','Non-cash amount over the balance','Lower the amount'],['422','DISCOUNT_LIMIT','Manual discount above the setting','Ask a manager'],['422','AMOUNT_MISMATCH','Collected cash differs from due','Add a note'],['403','PERMISSION_DENIED','Missing POS permission','Ask for a manager login']];
+document.getElementById('errs').innerHTML=ER.map(r=>`<tr><td>${r[0]}</td><td><code>${r[1]}</code></td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+const PR=[['pos.order.void','Void a sent item'],['pos.order.cancel','Cancel an order'],['pos.order.refund','Refund'],['pos.discount.manual','Manual discount'],['pos.drawer.cash_movement','Cash in or out'],['pos.session.close','Close a session (cashier closes own by default)'],['pos.reports.view','Day report']];
+document.getElementById('perms').innerHTML=PR.map(r=>`<tr><td><code>${r[0]}</code></td><td>${esc(r[1])}</td></tr>`).join('');
+const EV=[['cart.updated','{ id, label, status, lockedBy }','Cart held, resumed, converted, abandoned or expired; refreshes the held list on every terminal'],['order.created','{ id, orderNumber, orderType, source }','A new order, including online orders waiting to be accepted'],['order.updated','{ id, status, paymentStatus }','Any status or payment change'],['order.assigned','{ id, deliveryManId }','Driver assigned (also FCM to the driver)'],['table.updated','{ tableId, state, orderId }','Table opened, moved, merged, billed or freed'],['kitchen.round','{ orderId, round, printerIds }','Items sent, so a kitchen display can show them'],['menu.updated','{ version }','Price or availability changed; refetch /menu?updatedSince'],['session.closed','{ sessionId }','Log other terminals of that cashier out']];
+document.getElementById('evs').innerHTML=EV.map(r=>`<tr><td><code>${r[0]}</code></td><td><code>${esc(r[1])}</code></td><td>${esc(r[2])}</td></tr>`).join('');
+const DB=[['pos_carts','New table','Takeaway and delivery carts saved on the server, with hold, lock and expiry. Separate from the customer carts table'],['pos_cart_items','New table','Cart lines with price snapshot; removed lines kept with removed_at for audit'],['register_sessions','New table','Open and close a drawer with counts'],['register_cash_movements','New table','Cash in and out during a session'],['order_payments','New table','Split tender, change, references, refunds'],['order_checks','New table','Split bill checks'],['order_events','New table','Audit log: voids, discounts, moves, status changes with user id'],['printer_categories','New table','Route kitchen tickets per category'],['orders','Add session_id, cashier_man_id, captain_id, table_id, guests, payment_status, paid_amount, service_charge, manual discount fields','Link orders to who, where and how paid'],['orders.status','Add open, billing, ready, completed, refunded to the enum','Dine-in and takeaway states; existing values keep their meaning'],['order_items','Add round, sent_at, voided_quantity, void_reason, name snapshot','Rounds and voids']];
+document.getElementById('db').innerHTML=DB.map(r=>`<tr><td><code>${r[0]}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+
+document.addEventListener('click',ev=>{const b=ev.target.closest('.cp');if(!b)return;const el=document.getElementById(b.dataset.c);if(!el)return;
+navigator.clipboard.writeText(el.innerText).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}).catch(()=>{b.textContent='Select and copy'})});
+}
+</script>
+</body>
+</html>
