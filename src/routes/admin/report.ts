@@ -10,6 +10,9 @@ import {
     getDeliveryManReport,
     getFoodReport,
 } from "../../controllers/admin/Report";
+import { getCashReport } from "../../controllers/admin/financialLedger";
+import { hasPermission } from "../../middlewares/hasPermission";
+import { cashReportQuerySchema } from "../../validation/admin/financialLedger";
 import { validate } from "../../middlewares/validation";
 import { reportVisaQuerySchema, deliveryManReportQuerySchema, foodReportQuerySchema } from "../../validation/admin/report";
 
@@ -31,6 +34,10 @@ router.get("/delivery-man", validate(deliveryManReportQuerySchema, "query"), cat
 // تقرير مبيعات الأكلات وخيارات الفارييشن (Food & Variations Sales Report)
 // GET /report/food?startDate=...&endDate=...&branchId=...&arrangedType=desc|asc|ascn
 router.get("/food", validate(foodReportQuerySchema, "query"), catchAsync(getFoodReport));
+
+// تقرير الكاش: المطعم ← الفرع ← الـ POS ← الحساب
+// GET /report/cash?startDate=2026-12-01&endDate=2026-12-31&branchId=...&cashierId=...
+router.get("/cash", hasPermission("report", "read"), validate(cashReportQuerySchema, "query"), catchAsync(getCashReport));
 
 // تحميل كشف حساب المطعم كـ PDF
 //GET /report/my-restaurant/invoice?startDate=2026-01-01&endDate=2026-05-19

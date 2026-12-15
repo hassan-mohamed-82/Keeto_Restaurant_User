@@ -48,6 +48,7 @@ export * from "./schema/admin/expenss";
 export * from "./schema/admin/expensscategory";
 export * from "./schema/admin/cashier";
 export * from "./schema/admin/FinancialAccount";
+export * from "./schema/admin/financialTransactions";
 export * from "./schema/admin/pointsProducts";
 export * from "./schema/admin/userPointsTransactions";
 export * from "./schema/admin/delivery_man";
