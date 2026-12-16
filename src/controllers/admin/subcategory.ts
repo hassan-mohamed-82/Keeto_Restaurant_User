@@ -19,6 +19,7 @@ import { handleImageUpdate } from "../../utils/handleImages";
 import { activeFoodCondition } from "../../helpers/foodConditions";
 import { MENU_MESSAGES, getMissingSubcategoryFields } from "../../helpers/menu.rules";
 import { insertSubcategory } from "../../helpers/menu.insert";
+import { parseBooleanInput } from "../../helpers/weightPricing.helper";
 import { softDeleteSubcategory, restoreSubcategory, isTrashRequest } from "../../services/menuSoftDelete.service";
 
 export const createSubcategory = async (req: Request, res: Response) => {
@@ -29,7 +30,7 @@ export const createSubcategory = async (req: Request, res: Response) => {
     }
     
     // استقبلنا order_level و order_Level لدعم الحالتين
-    const { name, categoryId, priority, status, nameAr, nameFr, image, addonsIds, order_level, order_Level } = req.body;
+    const { name, categoryId, priority, status, nameAr, nameFr, image, addonsIds, order_level, order_Level, hiddenprice } = req.body;
 
     if (getMissingSubcategoryFields({ name, categoryId }).length > 0) {
         throw new BadRequest(MENU_MESSAGES.subcategoryRequiredFields);
@@ -76,6 +77,7 @@ export const createSubcategory = async (req: Request, res: Response) => {
         priority,
         status,
         orderLevel: order_Level !== undefined ? order_Level : order_level,
+        hiddenprice: parseBooleanInput(hiddenprice),
     });
 
     return SuccessResponse(res, { message: "Create subcategory success", data: { id } }, 201);
@@ -108,6 +110,7 @@ export const getAllSubcategories = async (req: Request, res: Response) => {
             addonsIds: subcategories.addonsIds,
             priority: subcategories.priority,
             order_level: subcategories.order_Level,
+            hiddenprice: subcategories.hiddenprice,
             status: subcategories.status,
             branchStatus: branchId ? branchSubcategories.status : sql<string | null>`NULL`,
             effectiveStatus: branchId
@@ -195,6 +198,7 @@ export const getSubcategoryById = async (req: Request, res: Response) => {
             addonsIds: subcategories.addonsIds,
             priority: subcategories.priority,
             order_level: subcategories.order_Level,
+            hiddenprice: subcategories.hiddenprice,
             status: subcategories.status,
             branchStatus: branchId ? branchSubcategories.status : sql<string | null>`NULL`,
             effectiveStatus: branchId
@@ -270,7 +274,7 @@ export const updateSubcategory = async (req: Request, res: Response) => {
 
     const { id } = req.params;
     
-    const { name, categoryId, priority, status, nameAr, nameFr, image, addonsIds, order_level, order_Level } = req.body;
+    const { name, categoryId, priority, status, nameAr, nameFr, image, addonsIds, order_level, order_Level, hiddenprice } = req.body;
 
     const existingSubcategory = await db
         .select()
@@ -326,6 +330,9 @@ export const updateSubcategory = async (req: Request, res: Response) => {
     
     const finalOrderLevel = order_Level !== undefined ? order_Level : order_level;
     if (finalOrderLevel !== undefined) updateData.order_Level = finalOrderLevel;
+
+    const finalHiddenPrice = parseBooleanInput(hiddenprice);
+    if (finalHiddenPrice !== undefined) updateData.hiddenprice = finalHiddenPrice;
     
     if (status) updateData.status = status;
 
@@ -652,6 +659,7 @@ export const getActiveSubcategoriesByBranch = async (req: Request, res: Response
             addonsIds: subcategories.addonsIds,
             priority: subcategories.priority,
             order_level: subcategories.order_Level,
+            hiddenprice: subcategories.hiddenprice,
             status: subcategories.status,
             branchStatus: branchSubcategories.status,
         })

@@ -96,6 +96,7 @@ export const createFood = async (req: Request, res: Response) => {
             weight_unit,
             allow_custom_weight,
             channel,
+            hiddenprice,
         } = req.body;
 
         const finalChannel = (channel && ["all", "online", "pos"].includes(String(channel).trim().toLowerCase()))
@@ -202,6 +203,7 @@ export const createFood = async (req: Request, res: Response) => {
                 weight_unit: sold_by === "weight" ? weight_unit : null,
                 allow_custom_weight: parseBooleanInput(allow_custom_weight),
                 channel: finalChannel,
+                hiddenprice: parseBooleanInput(hiddenprice),
                 variations: normalizeWeightVariationInput(variations),
                 branches: req.body.branches,
             })
@@ -252,13 +254,13 @@ export const getAllFoods = async (req: Request, res: Response) => {
         is_Halal: food.is_Halal, isOutOfStock: food.isOutOfStock, addonsId: food.addonsId, startTime: food.startTime, endTime: food.endTime,
         search_tags: food.search_tags, price: food.price, discount_type: food.discount_type, discount_value: food.discount_value,
         Maximum_Purchase: food.Maximum_Purchase, points: food.points, stock_type: food.stock_type, status: food.status,
-        channel: food.channel,
+        channel: food.channel, hiddenprice: food.hiddenprice,
         sold_by: food.sold_by, weight_unit: food.weight_unit, allow_custom_weight: food.allow_custom_weight,
         isDeleted: food.isDeleted, deletedAt: food.deletedAt,
         createdAt: food.createdAt, updatedAt: food.updatedAt,
         restaurant: restaurants,
         category_name: categories.name, category_nameAr: categories.nameAr, category_nameFr: categories.nameFr,
-        subcategory_name: subcategories.name, subcategory_nameAr: subcategories.nameAr, subcategory_nameFr: subcategories.nameFr,
+        subcategory_name: subcategories.name, subcategory_nameAr: subcategories.nameAr, subcategory_nameFr: subcategories.nameFr, subcategory_hiddenprice: subcategories.hiddenprice,
     })
         .from(food)
         .leftJoin(restaurants, eq(food.restaurantid, restaurants.id))
@@ -336,14 +338,14 @@ export const getAllFoods = async (req: Request, res: Response) => {
             foodtype: f.foodtype, Nutrition: f.Nutrition, allergen_ingredients: f.allergen_ingredients,
             is_Halal: f.is_Halal, isOutOfStock: f.isOutOfStock, startTime: f.startTime, endTime: f.endTime, search_tags: f.search_tags,
             discount_type: f.discount_type, discount_value: f.discount_value, Maximum_Purchase: f.Maximum_Purchase,
-            points: f.points ?? 0,
+            points: f.points ?? 0, hiddenprice: f.hiddenprice,
             sold_by: f.sold_by, weight_unit: f.weight_unit, allow_custom_weight: f.allow_custom_weight,
             stock_type: f.stock_type, createdAt: f.createdAt, updatedAt: f.updatedAt,
             isDeleted: f.isDeleted, deletedAt: f.deletedAt,
             variations: foodVars, restaurant: f.restaurant,
             ingredients: assignedIngredients,
             category: f.category_name ? { name: f.category_name, nameAr: f.category_nameAr, nameFr: f.category_nameFr } : null,
-            subcategory: f.subcategory_name ? { name: f.subcategory_name, nameAr: f.subcategory_nameAr, nameFr: f.subcategory_nameFr } : null,
+            subcategory: f.subcategory_name ? { name: f.subcategory_name, nameAr: f.subcategory_nameAr, nameFr: f.subcategory_nameFr, hiddenprice: f.subcategory_hiddenprice } : null,
         };
     });
 
@@ -365,12 +367,12 @@ export const getFoodById = async (req: Request, res: Response) => {
         is_Halal: food.is_Halal, isOutOfStock: food.isOutOfStock, addonsId: food.addonsId, startTime: food.startTime, endTime: food.endTime,
         search_tags: food.search_tags, price: food.price, discount_type: food.discount_type, discount_value: food.discount_value,
         Maximum_Purchase: food.Maximum_Purchase, points: food.points, stock_type: food.stock_type, status: food.status,
-        channel: food.channel,
+        channel: food.channel, hiddenprice: food.hiddenprice,
         sold_by: food.sold_by, weight_unit: food.weight_unit, allow_custom_weight: food.allow_custom_weight,
         createdAt: food.createdAt, updatedAt: food.updatedAt,
         restaurant: { id: restaurants.id, name: restaurants.name },
         category: { id: categories.id, name: categories.name, nameAr: categories.nameAr, nameFr: categories.nameFr },
-        subcategory: { id: subcategories.id, name: subcategories.name, nameAr: subcategories.nameAr, nameFr: subcategories.nameFr },
+        subcategory: { id: subcategories.id, name: subcategories.name, nameAr: subcategories.nameAr, nameFr: subcategories.nameFr, hiddenprice: subcategories.hiddenprice },
     })
         .from(food)
         .leftJoin(restaurants, eq(food.restaurantid, restaurants.id))
@@ -484,6 +486,9 @@ export const updateFood = async (req: Request, res: Response) => {
             }
         }
     }
+
+    const incomingHiddenPrice = parseBooleanInput(data.hiddenprice);
+    if (incomingHiddenPrice !== undefined) updateData.hiddenprice = incomingHiddenPrice;
 
     if (updateData.channel !== undefined) {
         const cleanChan = String(updateData.channel).trim().toLowerCase();

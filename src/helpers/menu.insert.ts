@@ -62,6 +62,7 @@ export interface SubcategoryInsertData {
     status?: SubcategoryStatus | null;
     /** `undefined` falls back to the default (0); `null` is stored as-is. */
     orderLevel?: number | null;
+    hiddenprice?: boolean | null;
 }
 
 /** Inserts one subcategory for the restaurant and returns its id. */
@@ -83,6 +84,7 @@ export async function insertSubcategory(
         addonsIds: data.addonsIds || [],
         priority: data.priority || SUBCATEGORY_DEFAULTS.priority,
         order_Level: data.orderLevel !== undefined ? data.orderLevel : SUBCATEGORY_DEFAULTS.orderLevel,
+        hiddenprice: data.hiddenprice ?? SUBCATEGORY_DEFAULTS.hiddenprice,
         status: data.status || SUBCATEGORY_DEFAULTS.status,
     });
 
@@ -153,6 +155,7 @@ export interface FoodInsertData {
     isOutOfStock?: boolean | null;
     points?: number | null;
     order_level?: number | null;
+    hiddenprice?: boolean | null;
     sold_by?: "unit" | "weight" | null;
     weight_unit?: "kg" | "gm" | null;
     /** Weighted foods only; default true. false requires a weight group. */
@@ -217,6 +220,7 @@ export async function insertFood(
         isOutOfStock: data.isOutOfStock ?? FOOD_DEFAULTS.isOutOfStock,
         points: data.points ?? FOOD_DEFAULTS.points,
         order_level: data.order_level ?? 0,
+        hiddenprice: data.hiddenprice ?? FOOD_DEFAULTS.hiddenprice,
         sold_by: data.sold_by || "unit",
         weight_unit: data.sold_by === "weight" ? (data.weight_unit || null) : null,
         allow_custom_weight: weightConfig.allowCustomWeight,

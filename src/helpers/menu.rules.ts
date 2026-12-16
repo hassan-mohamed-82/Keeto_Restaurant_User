@@ -42,10 +42,12 @@ export const SUBCATEGORY_DEFAULTS = {
     priority: "low",
     status: "active",
     orderLevel: 0,
+    hiddenprice: false,
 } as const satisfies {
     priority: SubcategoryPriority;
     status: SubcategoryStatus;
     orderLevel: number;
+    hiddenprice: boolean;
 };
 
 export const FOOD_DEFAULTS = {
@@ -55,6 +57,7 @@ export const FOOD_DEFAULTS = {
     status: "active",
     isHalal: false,
     isOutOfStock: false,
+    hiddenprice: false,
     points: 0,
 } as const satisfies {
     foodtype: FoodType;
@@ -63,6 +66,7 @@ export const FOOD_DEFAULTS = {
     status: FoodStatus;
     isHalal: boolean;
     isOutOfStock: boolean;
+    hiddenprice: boolean;
     points: number;
 };
 
