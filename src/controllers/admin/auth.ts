@@ -7,8 +7,16 @@ import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { UnauthorizedError } from "../../Errors";
 import bcrypt from "bcrypt";
-import { generateRestaurantAdminToken } from "../../utils/jwt";
+import { generateRestaurantAdminToken, adminAccessTokenExpiry } from "../../utils/jwt";
 import { registerAdminToken, removeAdminToken, parseDeviceType } from "../../utils/adminTokens";
+import {
+    issueRefreshToken,
+    findUsableRefreshToken,
+    rotateRefreshToken,
+    revokeSession,
+} from "../../utils/adminRefreshTokens";
+
+const ADMIN_PANEL_TYPES = ["owner", "subadmin", "branch_manager", "staff"] as const;
 
 export async function login(req: Request, res: Response) {
     const { email, password, fcmToken, deviceType } = req.body;
@@ -23,7 +31,7 @@ export async function login(req: Request, res: Response) {
         .from(restrauntadmin)
         .where(and(
             eq(restrauntadmin.email, email.trim().toLowerCase()),
-            inArray(restrauntadmin.type, ["owner", "subadmin", "branch_manager", "staff"])
+            inArray(restrauntadmin.type, [...ADMIN_PANEL_TYPES])
         ))
         .limit(1);
 
@@ -137,7 +145,8 @@ export async function login(req: Request, res: Response) {
         type: user.type,
     };
 
-    const token = generateRestaurantAdminToken(tokenPayload);
+    const token = generateRestaurantAdminToken(tokenPayload, adminAccessTokenExpiry());
+    const refreshToken = await issueRefreshToken(user, parseDeviceType(deviceType) || "web");
 
     // 7. الصلاحيات
     let resolvedPermissions: any[];
@@ -184,6 +193,7 @@ export async function login(req: Request, res: Response) {
     return SuccessResponse(res, {
         message: `${user.type === "owner" ? "Owner" : "Staff"} logged in successfully`,
         token,
+        refreshToken,
         admin: {
             id: user.id,
             name: user.name,
@@ -209,6 +219,36 @@ export async function login(req: Request, res: Response) {
 }
 
 // ==========================================
+// Refresh: بيبدل الـ refresh token بزوج جديد (access + refresh)
+// ==========================================
+export async function refresh(req: Request, res: Response) {
+    const stored = await findUsableRefreshToken(req.body?.refreshToken);
+
+    // Re-read the account so a new role, branch or status applies immediately
+    const [row] = await db
+        .select({ user: restrauntadmin, restaurantStatus: restaurants.status })
+        .from(restrauntadmin)
+        .leftJoin(restaurants, eq(restaurants.id, restrauntadmin.restaurantId))
+        .where(and(
+            eq(restrauntadmin.id, stored.adminId),
+            inArray(restrauntadmin.type, [...ADMIN_PANEL_TYPES])
+        ))
+        .limit(1);
+
+    if (!row || row.user.status === "inactive") {
+        throw new UnauthorizedError("Your account is deactivated. Please contact support.", { code: "ACCOUNT_INACTIVE" });
+    }
+    if (row.restaurantStatus === "inactive") {
+        throw new UnauthorizedError("The restaurant business is currently suspended.", { code: "RESTAURANT_INACTIVE" });
+    }
+
+    const refreshToken = await rotateRefreshToken(stored, row.user);
+    const token = generateRestaurantAdminToken(row.user, adminAccessTokenExpiry());
+
+    return SuccessResponse(res, { message: "Token refreshed successfully", token, refreshToken });
+}
+
+// ==========================================
 // Admin Logout: يمسح توكن الجهاز ده بس (لو deviceType اتبعت)
 // ==========================================
 export async function logout(req: Request | any, res: Response) {
@@ -216,7 +256,9 @@ export async function logout(req: Request | any, res: Response) {
         throw new UnauthorizedError("Unauthenticated");
     }
 
-    await removeAdminToken(req.user.id, parseDeviceType(req.body?.deviceType));
+    const deviceType = parseDeviceType(req.body?.deviceType);
+    await removeAdminToken(req.user.id, deviceType);
+    await revokeSession(req.user.id, req.body?.refreshToken, deviceType);
 
     return SuccessResponse(res, {
         message: "Logged out successfully and FCM token dissociated",

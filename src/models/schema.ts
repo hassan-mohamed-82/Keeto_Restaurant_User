@@ -78,6 +78,7 @@ export * from "./schema/admin/restaurantPaymentCredentials";
 export * from "./schema/admin/printer";
 export * from "./schema/admin/paymentTransactions";
 export * from "./schema/admin/adminFcmTokens";
+export * from "./schema/admin/adminRefreshTokens";
 export * from "./schema/admin/shippingCompany";
 export * from "./schema/admin/firstOrderDiscount";
 export * from "./schema/admin/platformPaymentGateways";

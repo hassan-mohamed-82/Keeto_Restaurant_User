@@ -5,6 +5,8 @@ import { eq } from "drizzle-orm";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest, NotFound, UnauthorizedError } from "../../Errors";
 import bcrypt from "bcrypt";
+import { issueRefreshToken } from "../../utils/adminRefreshTokens";
+import { parseDeviceType } from "../../utils/adminTokens";
 
 export const getProfile = async (req: Request, res: Response) => {
     const adminId = req.user?.id;
@@ -125,5 +127,12 @@ export const changePassword = async (req: Request, res: Response) => {
         .set({ password: hashedPassword })
         .where(eq(restrauntadmin.id, adminId));
 
-    return SuccessResponse(res, { message: "Password changed successfully" });
+    // Old refresh tokens stop working with the new password (see passwordFingerprint),
+    // so give this device a new one to stay logged in.
+    const refreshToken = await issueRefreshToken(
+        { id: adminId, password: hashedPassword },
+        parseDeviceType(req.body?.deviceType) || "web"
+    );
+
+    return SuccessResponse(res, { message: "Password changed successfully", refreshToken });
 };

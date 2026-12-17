@@ -7,6 +7,7 @@ import { NotFound } from "../../Errors/NotFound";
 import { BadRequest } from "../../Errors/BadRequest";
 import bcrypt from "bcrypt";
 import { v4 as uuidv4 } from "uuid";
+import { revokeAllRefreshTokens } from "../../utils/adminRefreshTokens";
 
 
 // Get all roles
@@ -211,6 +212,8 @@ export const toggleStaffStatus = async (req: Request, res: Response) => {
     await db.update(restrauntadmin)
         .set({ status: newStatus })
         .where(eq(restrauntadmin.id, id));
+
+    if (newStatus === "inactive") await revokeAllRefreshTokens(id);
 
     return SuccessResponse(res, { message: `Staff status changed to ${newStatus}` });
 };

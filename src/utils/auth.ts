@@ -50,7 +50,7 @@ export const verifyToken = (token: string): TokenPayload => {
     return jwt.verify(token, JWT_SECRET) as TokenPayload;
   } catch (error) {
     if (error instanceof TokenExpiredError) {
-      throw new UnauthorizedError('انتهت صلاحية التوكن، يرجى تسجيل الدخول مجدداً');
+      throw new UnauthorizedError('انتهت صلاحية التوكن، يرجى تسجيل الدخول مجدداً', { code: 'TOKEN_EXPIRED' });
     }
     if (error instanceof JsonWebTokenError) {
       throw new UnauthorizedError('التوكن غير صالح');

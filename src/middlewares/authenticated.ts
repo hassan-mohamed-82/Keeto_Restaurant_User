@@ -21,7 +21,9 @@ export const authenticated = (
     try {
         decoded = verifyToken(token);
     } catch (err) {
-        throw new UnauthorizedError("Invalid token");
+        // details.code = "TOKEN_EXPIRED" tells the frontend to call /auth/refresh
+        const details = err instanceof UnauthorizedError ? err.details : undefined;
+        throw new UnauthorizedError("Invalid token", details ?? { code: "TOKEN_INVALID" });
     }
 
     if (!decoded?.id || !decoded?.role) {

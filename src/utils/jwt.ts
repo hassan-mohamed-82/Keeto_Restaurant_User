@@ -1,4 +1,4 @@
-import jwt from "jsonwebtoken";
+import jwt, { SignOptions } from "jsonwebtoken";
 import { TokenPayload, Role } from "../types/custom";
 
 const JWT_SECRET = process.env.JWT_SECRET as string;
@@ -51,7 +51,7 @@ export const generateRestaurantAdminToken = (data: {
     type: "subadmin" | "branch_manager" | "owner" | "staff" | "cashier";
     restaurantId: string;
     branchId?: string | null;
-}): string => {
+}, expiresIn: SignOptions["expiresIn"] = "7d"): string => {
     return jwt.sign(
         {
             id: data.id,
@@ -62,9 +62,14 @@ export const generateRestaurantAdminToken = (data: {
             branchId: data.branchId || null,
         },
         JWT_SECRET,
-        { expiresIn: "7d" }
+        { expiresIn }
     );
 };
+
+// Admin panel access token lifetime (POS keeps the 7d default above).
+// Set ADMIN_ACCESS_TOKEN_EXPIRY=15m only after the admin frontend supports /auth/refresh.
+export const adminAccessTokenExpiry = () =>
+    (process.env.ADMIN_ACCESS_TOKEN_EXPIRY || "7d") as SignOptions["expiresIn"];
 
 // =======================
 // Generate Guest Token
