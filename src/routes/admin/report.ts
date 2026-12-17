@@ -11,10 +11,17 @@ import {
     getFoodReport,
 } from "../../controllers/admin/Report";
 import { getCashReport } from "../../controllers/admin/financialLedger";
+import { getPointsReport, getPointsReportTransactions, exportPointsReport } from "../../controllers/admin/pointsReport";
 import { hasPermission } from "../../middlewares/hasPermission";
 import { cashReportQuerySchema } from "../../validation/admin/financialLedger";
 import { validate } from "../../middlewares/validation";
-import { reportVisaQuerySchema, deliveryManReportQuerySchema, foodReportQuerySchema } from "../../validation/admin/report";
+import {
+    reportVisaQuerySchema,
+    deliveryManReportQuerySchema,
+    foodReportQuerySchema,
+    pointsReportQuerySchema,
+    pointsTransactionsQuerySchema,
+} from "../../validation/admin/report";
 
 const router = Router();
 
@@ -38,6 +45,17 @@ router.get("/food", validate(foodReportQuerySchema, "query"), catchAsync(getFood
 // تقرير الكاش: المطعم ← الفرع ← الـ POS ← الحساب
 // GET /report/cash?startDate=2026-12-01&endDate=2026-12-31&branchId=...&cashierId=...
 router.get("/cash", hasPermission("report", "read"), validate(cashReportQuerySchema, "query"), catchAsync(getCashReport));
+
+// تقرير النقاط: أرصدة العملاء، تكلفة النقاط، المنتجات، والحركة اليومية
+// GET /report/points?startDate=2026-12-01&endDate=2026-12-31&branchId=...&search=...&sortBy=balance&sortOrder=desc&page=1&limit=20
+router.get("/points", hasPermission("report", "read"), validate(pointsReportQuerySchema, "query"), catchAsync(getPointsReport));
+
+// كل حركات النقاط
+// GET /report/points/transactions?type=earn|redeem|manual_adjust&userId=...&startDate=...&endDate=...&branchId=...&search=...
+router.get("/points/transactions", hasPermission("report", "read"), validate(pointsTransactionsQuerySchema, "query"), catchAsync(getPointsReportTransactions));
+
+// نفس تقرير النقاط كملف Excel
+router.get("/points/export", hasPermission("report", "read"), validate(pointsReportQuerySchema, "query"), catchAsync(exportPointsReport));
 
 // تحميل كشف حساب المطعم كـ PDF
 //GET /report/my-restaurant/invoice?startDate=2026-01-01&endDate=2026-05-19

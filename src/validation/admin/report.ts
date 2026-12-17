@@ -46,3 +46,28 @@ export const foodReportQuerySchema = z.object({
 }).passthrough();
 
 export type FoodReportQueryInput = z.infer<typeof foodReportQuerySchema>;
+
+const reportDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: "Use YYYY-MM-DD" });
+
+const pointsReportFilters = z.object({
+    startDate: reportDay.optional(),
+    endDate: reportDay.optional(),
+    branchId: z.string().optional(),
+    search: z.string().optional(),
+    page: z.string().optional(),
+    limit: z.string().optional(),
+});
+
+export const pointsReportQuerySchema = pointsReportFilters.extend({
+    sortBy: z.enum(["balance", "earned", "redeemed", "redeemedCost", "lastActivity", "name"]).optional(),
+    sortOrder: z.enum(["asc", "desc"]).optional(),
+});
+
+export type PointsReportQuery = z.infer<typeof pointsReportQuerySchema>;
+
+export const pointsTransactionsQuerySchema = pointsReportFilters.extend({
+    type: z.enum(["earn", "redeem", "manual_adjust"]).optional(),
+    userId: z.string().optional(),
+});
+
+export type PointsTransactionsQuery = z.infer<typeof pointsTransactionsQuerySchema>;
