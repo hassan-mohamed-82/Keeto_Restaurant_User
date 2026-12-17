@@ -312,6 +312,45 @@ class ImportValidator {
         return ids;
     }
 
+    /** Addons offered only with one option: "Name" (main price) or "Name = price". */
+    private resolveLinkedAddons(
+        ctx: RowContext,
+        column: "addons" | "requiredAddons",
+        entries: string[]
+    ): NonNullable<FoodVariationOptionInput["addons"]> {
+        const result: NonNullable<FoodVariationOptionInput["addons"]> = [];
+        for (const entry of entries) {
+            let name = entry;
+            let price: number | null = null;
+            const separator = entry.lastIndexOf("=");
+            // A name that itself contains "=" is matched as a whole first
+            if (separator !== -1 && resolveName(this.lookups.addons, entry).status === "notFound") {
+                name = entry.slice(0, separator).trim();
+                const priceText = entry.slice(separator + 1).trim();
+                price = /^\d+(\.\d+)?$/.test(priceText) ? Number(priceText) : NaN;
+                if (!(price <= DB_LIMITS.decimal10_2Max)) {
+                    addError(ctx, column, `Invalid addon price in "${entry}": write a number that is 0 or more, e.g. Olives = 5`);
+                    continue;
+                }
+            }
+            const match = resolveName(this.lookups.addons, name);
+            if (match.status === "notFound") {
+                addError(ctx, column, `Unknown addon for this restaurant: "${name}"`);
+            } else if (match.status === "ambiguous") {
+                addError(ctx, column, `Ambiguous addon name, several addons share it: "${name}"`);
+            } else if (result.some((a) => a.addonId === match.record.id)) {
+                addError(ctx, column, `Addon "${name}" is written more than once`);
+            } else {
+                result.push({
+                    addonId: match.record.id,
+                    price: price === null ? null : toDecimalString(price),
+                    isRequired: column === "requiredAddons",
+                });
+            }
+        }
+        return result;
+    }
+
     private finishRow(ctx: RowContext): void {
         this.errors.push(...ctx.errors);
     }
@@ -667,6 +706,12 @@ class ImportValidator {
                 addError(ctx, "weightValue", '"weightValue" must be greater than 0 with at most 3 decimals');
             }
 
+            const optionalAddons = this.resolveLinkedAddons(ctx, "addons", v.addons);
+            const requiredAddons = this.resolveLinkedAddons(ctx, "requiredAddons", v.requiredAddons);
+            if (requiredAddons.some((r) => optionalAddons.some((o) => o.addonId === r.addonId))) {
+                addError(ctx, "requiredAddons", "The same addon cannot be in both addons and requiredAddons");
+            }
+
             if (ctx.errors.length > 0) {
                 group.hasErrors = true;
             } else {
@@ -677,6 +722,7 @@ class ImportValidator {
                     additionalPrice: roundTo2(additionalPrice),
                     priceMode,
                     weightValue,
+                    addons: [...optionalAddons, ...requiredAddons],
                 });
             }
             this.finishRow(ctx);

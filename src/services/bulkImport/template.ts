@@ -211,11 +211,17 @@ function addInstructionsSheet(workbook: ExcelJS.Workbook, lookups: TemplateLooku
     addLine("Margherita | Size |  |  |  |  | Large | 40");
     addLine("Variation settings (isRequired, selectionType, min, max, Arabic/French names) only need to be filled once per variation.");
     blank();
+    addLine("Addons offered only with one option", "heading");
+    addLine("• Variations sheet, addons column: addons offered only when the customer picks this option, e.g. Cheese topping, Olives = 5. The number after = is the price with this option; without it the addon's main price is used.");
+    addLine("• requiredAddons column: written the same way, but the customer must select them with this option.");
+    addLine("• Addons in the Foods sheet are offered with every option, so do not repeat these addons there.");
+    blank();
     addLine("تعليمات مختصرة", "heading");
     addLine("• اكتب الأسماء وليس الـ IDs. الأقسام (category) لازم تكون موجودة بالفعل، اختارها من القائمة.");
     addLine("• الأعمدة الإجبارية لونها برتقالي. الوقت بصيغة 24 ساعة مثل 09:00 أو 23:30.");
     addLine("• الصورة اختيارية: رابط يبدأ بـ http:// أو https:// أو اتركها فاضية.");
     addLine("• الإضافات (addons) أسماء مفصولة بفاصلة. الصفوف الموجودة بالفعل يتم تخطيها ولا تتكرر.");
+    addLine("• إضافات مربوطة باختيار معين (زي وش جبنة مع الحجم الوسط بس): اكتبها في عمود addons في شيت Variations، مثل Cheese topping, Olives = 5. الرقم بعد = هو السعر مع الاختيار ده، ومن غيره بيتحسب السعر الأساسي. لو الإضافة إجبارية اكتبها في requiredAddons.");
     addLine("• الأسماء بالعربي والفرنساوي: اكتب الاسم الإنجليزي في عمود name، والعربي في nameAr، والفرنساوي في nameFr. كل لغة في عمودها، ومتخلطش اللغات في خانة واحدة.");
     addLine("• نفس الكلام للوصف (description / descriptionAr / descriptionFr)، واسم الـ variation (variationName / variationNameAr / variationNameFr)، واسم الاختيار (optionName / optionNameAr / optionNameFr).");
     addLine("• أعمدة العربي والفرنساوي اختيارية، بس يفضل تملاها عشان المنيو يظهر صح بكل اللغات.");

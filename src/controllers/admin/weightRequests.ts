@@ -13,6 +13,7 @@ import {
     branches,
 } from "../../models/schema";
 import { eq, and, or, inArray, desc, sql, count } from "drizzle-orm";
+import { loadFoodOptionAddons, resolveOptionAddons } from "../../helpers/optionAddons.helper";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
 import { UnauthorizedError } from "../../Errors";
@@ -758,12 +759,20 @@ export const replaceRestaurantItems = async (req: Request | any, res: Response) 
                 };
             });
 
+            // Addons linked to the selected options: rules and link price
+            const optionAddons = resolveOptionAddons({
+                config: (await loadFoodOptionAddons(tx, [targetFood.id])).get(targetFood.id),
+                selectedOptionIds: optionIds,
+                addonIds,
+            });
+            if (optionAddons.error) throw new BadRequest(`Item at index ${i}: ${optionAddons.error}`);
+
             // Build detailed addons snapshot
             const detailedAddons = dbAddons.map((a) => ({
                 addonId: a.id,
                 name: a.name,
                 nameAr: a.nameAr,
-                price: (a.price as string) || "0.00",
+                price: optionAddons.prices.get(a.id)?.toFixed(2) ?? ((a.price as string) || "0.00"),
             }));
 
             const quantity = itemInput.quantity || 1;

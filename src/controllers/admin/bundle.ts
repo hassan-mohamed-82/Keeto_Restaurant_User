@@ -6,6 +6,7 @@ import { SuccessResponse } from "../../utils/response";
 import { BadRequest, NotFound } from "../../Errors";
 import { v4 as uuidv4 } from "uuid";
 import { saveBase64Image, handleImageUpdate, deleteImage } from "../../utils/handleImages";
+import { effectiveLinkPrice, loadFoodOptionAddons, loadOptionAddonLinks, resolveOptionAddons } from "../../helpers/optionAddons.helper";
 import { extractLang, getLocalizedName, Language } from "../../helpers/localization.helper";
 
 /**
@@ -265,6 +266,8 @@ async function fetchAndEnrichOfferFoods(offerIds: string[], lang: Language = "en
         optionMap.set(o.id, o);
     }
 
+    const optionAddonConfigs = await loadFoodOptionAddons(db, foodIds);
+
     const result = new Map<string, any[]>();
     for (const row of parsedRows) {
         if (!result.has(row.offerId)) {
@@ -332,6 +335,14 @@ async function fetchAndEnrichOfferFoods(offerIds: string[], lang: Language = "en
         }
 
         const rawRowAddonIds = Array.isArray(row.addonIds) ? row.addonIds : [];
+        const linkedPrices = resolveOptionAddons({
+            config: optionAddonConfigs.get(row.foodId),
+            selectedOptionIds: [
+                ...(row.optionIds || []),
+                ...variations.flatMap((v) => (Array.isArray(v.options) ? v.options : [])),
+            ].map(String),
+            addonIds: rawRowAddonIds,
+        }).prices;
         const enrichedAddons = rawRowAddonIds.map((addonId: string) => {
             const addonInfo = addonMap.get(String(addonId));
             return {
@@ -348,7 +359,7 @@ async function fetchAndEnrichOfferFoods(offerIds: string[], lang: Language = "en
                     : "",
                 nameAr: addonInfo?.nameAr || null,
                 nameFr: addonInfo?.nameFr || null,
-                price: addonInfo?.price || "0",
+                price: linkedPrices.get(String(addonId))?.toFixed(2) ?? (addonInfo?.price || "0"),
                 status: addonInfo?.status || "active",
                 stock_type: addonInfo?.stock_type || "unlimited",
             };
@@ -576,6 +587,25 @@ function consolidateFoodsAndVariations(
     });
 }
 
+/**
+ * Addons linked to variation options: the addons picked for each bundle food must match its picked
+ * options, and the required ones must be picked. Call it before any write.
+ */
+async function validateBundleOptionAddons(
+    foods: Array<{ foodId: string; variations: Array<{ options: string[] }>; addonIds: string[] }>
+): Promise<void> {
+    const configs = await loadFoodOptionAddons(db, foods.map((f) => f.foodId));
+    if (configs.size === 0) return;
+    for (const f of foods) {
+        const { error } = resolveOptionAddons({
+            config: configs.get(f.foodId),
+            selectedOptionIds: f.variations.flatMap((v) => v.options),
+            addonIds: f.addonIds,
+        });
+        if (error) throw new BadRequest(error);
+    }
+}
+
 // ==========================================
 // 1. Create Offer
 // ==========================================
@@ -647,6 +677,8 @@ export const createOffer = async (req: Request, res: Response) => {
             throw new BadRequest("One or more branches not found or do not belong to this restaurant");
         }
     }
+
+    await validateBundleOptionAddons(consolidatedFoods);
 
     let savedImageUrl: string | null = null;
     if (image) {
@@ -938,6 +970,8 @@ export const updateOffer = async (req: Request, res: Response) => {
         if (existingFoods.length !== distinctFoodIds.length) {
             throw new BadRequest("One or more foods not found or do not belong to this restaurant");
         }
+
+        await validateBundleOptionAddons(consolidatedFoods);
 
         updateData.foodIds = distinctFoodIds;
 
@@ -1348,6 +1382,21 @@ export const getFoods = async (req: Request, res: Response) => {
         ? await db.select().from(variationOptions).where(inArray(variationOptions.variationId, varIds))
         : [];
 
+    const addonLinksByOption = new Map<string, any[]>();
+    for (const link of await loadOptionAddonLinks(db, optionsList.map((o) => o.id))) {
+        if (link.status === "inactive") continue;
+        const list = addonLinksByOption.get(link.optionId) ?? [];
+        list.push({
+            id: link.addonId,
+            name: getLocalizedName(link, lang),
+            nameAr: link.nameAr,
+            nameFr: link.nameFr,
+            price: effectiveLinkPrice(link).toFixed(2),
+            isRequired: link.isRequired,
+        });
+        addonLinksByOption.set(link.optionId, list);
+    }
+
     const optionsByVarId = new Map<string, typeof optionsList>();
     for (const opt of optionsList) {
         if (!optionsByVarId.has(opt.variationId)) {
@@ -1405,6 +1454,7 @@ export const getFoods = async (req: Request, res: Response) => {
             additionalPrice: o.additionalPrice,
             isDefault: o.isDefault,
             status: o.status,
+            addons: addonLinksByOption.get(o.id) || [],
         }));
 
         variationsByFoodId.get(v.foodId)!.push({

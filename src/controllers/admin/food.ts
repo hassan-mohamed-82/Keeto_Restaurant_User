@@ -39,6 +39,13 @@ import {
     getMissingFoodFields,
 } from "../../helpers/menu.rules";
 import { insertFood } from "../../helpers/menu.insert";
+import {
+    attachOptionAddons,
+    effectiveLinkPrice,
+    loadOptionAddonLinks,
+    saveOptionAddons,
+    validateVariationOptionAddons,
+} from "../../helpers/optionAddons.helper";
 import { softDeleteFood, restoreFood, isTrashRequest } from "../../services/menuSoftDelete.service";
 import {
     FIXED_DISCOUNT_ON_GRAM_MESSAGE,
@@ -276,7 +283,7 @@ export const getAllFoods = async (req: Request, res: Response) => {
     const allVars = await db.select().from(foodVariations).where(inArray(foodVariations.foodId, foodIds));
     const allVarIds = allVars.map(v => v.id);
     const allOpts = allVarIds.length > 0
-        ? await db.select().from(variationOptions).where(inArray(variationOptions.variationId, allVarIds))
+        ? await attachOptionAddons(db, await db.select().from(variationOptions).where(inArray(variationOptions.variationId, allVarIds)))
         : [];
 
     const allAddonsIdsToFetch = new Set<string>();
@@ -397,7 +404,9 @@ export const getFoodById = async (req: Request, res: Response) => {
     // 2. جلب الـ Variations والـ Options
     const vars = await db.select().from(foodVariations).where(eq(foodVariations.foodId, id));
     const varIds = vars.map(v => v.id);
-    const opts = varIds.length ? await db.select().from(variationOptions).where(inArray(variationOptions.variationId, varIds)) : [];
+    const opts = varIds.length
+        ? await attachOptionAddons(db, await db.select().from(variationOptions).where(inArray(variationOptions.variationId, varIds)))
+        : [];
     const variations = vars.map(v => ({ ...v, options: opts.filter(o => o.variationId === v.id) }));
 
     // 3. فك تشفير الإضافات
@@ -446,6 +455,9 @@ export const updateFood = async (req: Request, res: Response) => {
     if (!existingFood[0]) {
         throw new NotFound("Food not found or you don't have permission to edit it");
     }
+
+    // Addons linked to variation options: validated before any write
+    const optionAddons = await validateVariationOptionAddons(db, restaurantId, data.variations);
 
     // ✅ الحقول المسموح بتحديثها
     const allowedFields = [
@@ -778,6 +790,10 @@ export const updateFood = async (req: Request, res: Response) => {
                         });
                     }
                     incomingOptIds.add(optionId);
+
+                    // Linked addons (not sent = keep the stored links)
+                    const links = optionAddons.get(`${variationIndex}:${optionIndex}`);
+                    if (links) await db.transaction((tx) => saveOptionAddons(tx, optionId, links));
                 }
             }
         }
@@ -1749,6 +1765,7 @@ export const getActiveInStockFoods = async (req: Request | any, res: Response) =
         : [];
 
     const addonsMap = new Map(dbAddons.map((a) => [a.id, a]));
+    const optionAddonLinks = (await loadOptionAddonLinks(db, allOpts.map((o) => o.id))).filter((l) => l.status !== "inactive");
 
     const data = rawFoods.map((f) => {
         const foodVars = allVars
@@ -1771,6 +1788,16 @@ export const getActiveInStockFoods = async (req: Request | any, res: Response) =
                         additionalPrice: o.additionalPrice,
                         priceMode: o.priceMode || "fixed",
                         weightValue: o.weightValue ?? null,
+                        addons: optionAddonLinks
+                            .filter((l) => l.optionId === o.id)
+                            .map((l) => ({
+                                id: l.addonId,
+                                name: l.name,
+                                nameAr: l.nameAr,
+                                nameFr: l.nameFr,
+                                price: effectiveLinkPrice(l).toFixed(2),
+                                isRequired: l.isRequired,
+                            })),
                     })),
             }));
 

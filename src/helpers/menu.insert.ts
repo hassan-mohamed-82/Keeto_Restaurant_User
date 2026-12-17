@@ -23,6 +23,7 @@ import {
     branchMenuItems,
 } from "../models/schema";
 import { upsertFoodPricingOverride } from "./pricing.overrides";
+import { saveOptionAddons, validateVariationOptionAddons } from "./optionAddons.helper";
 import {
     FIXED_DISCOUNT_ON_GRAM_MESSAGE,
     isFixedDiscountOnGramFood,
@@ -102,6 +103,8 @@ export interface FoodVariationOptionInput {
     priceMode?: "fixed" | "per_weight" | null;
     /** Weight-group options only: the weight in the food's weight_unit (e.g. "0.500"). */
     weightValue?: string | number | null;
+    /** Addons offered only with this option; price null = the addon's main price. */
+    addons?: Array<{ addonId: string; price?: string | number | null; isRequired?: boolean }> | null;
 }
 
 export interface FoodVariationInput {
@@ -190,6 +193,7 @@ export async function insertFood(
         allowCustomWeight: data.allow_custom_weight,
         variations: data.variations || [],
     });
+    const optionAddons = await validateVariationOptionAddons(executor, restaurantId, data.variations);
 
     await executor.insert(food).values({
         id: foodId,
@@ -259,6 +263,7 @@ export async function insertFood(
                         throw new BadRequest("Option additional price must be greater than or equal to 0");
                     }
                     return {
+                        id: uuidv4(),
                         variationId,
                         optionName: option.optionName,
                         optionNameAr: option.optionNameAr,
@@ -271,6 +276,10 @@ export async function insertFood(
 
                 if (optionsToInsert.length > 0) {
                     await executor.insert(variationOptions).values(optionsToInsert);
+                    for (const [optionIndex, option] of optionsToInsert.entries()) {
+                        const links = optionAddons.get(`${variationIndex}:${optionIndex}`);
+                        if (links?.length) await saveOptionAddons(executor, option.id, links);
+                    }
                 }
             }
         }

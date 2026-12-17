@@ -60,7 +60,7 @@ function lookups(): ImportLookups {
     return {
         categories: new NameIndex<CategoryRecord>([{ id: "cat-pizza", name: "Pizza", nameAr: "بيتزا", status: "active" }]),
         subcategoriesByCategory: new Map([["cat-pizza", subcategories]]),
-        addons: new NameIndex<AddonRecord>([{ id: "addon-ketchup", name: "Ketchup", nameAr: "كاتشب" }]),
+        addons: new NameIndex<AddonRecord>([{ id: "addon-ketchup", name: "Ketchup", nameAr: "كاتشب" }, { id: "addon-cheese", name: "Cheese", nameAr: "وش جبنة" }]),
         foodsByCategory: new Map([["cat-pizza", new NameIndex<FoodRecord>([{ id: "food-1", name: "Margherita", nameAr: "", categoryId: "cat-pizza" }])]]),
     };
 }
@@ -112,7 +112,7 @@ async function main(): Promise<void> {
     fill(foods, 4, { category: "Pizza", name: "margherita", description: "Already exists", startTime: "10:00", endTime: "22:00", price: 50 });
     const variations = sheet(workbook, "Variations");
     fill(variations, 2, { food: "بيبروني", variationName: "Size", isRequired: "yes", min: 1, max: 1, optionName: "Small" });
-    fill(variations, 3, { food: "Pepperoni", variationName: "Size", optionName: "Large", additionalPrice: 40 });
+    fill(variations, 3, { food: "Pepperoni", variationName: "Size", optionName: "Large", additionalPrice: 40, addons: "ketchup = 5", requiredAddons: "وش جبنة" });
 
     const filled = await workbook.xlsx.writeBuffer();
 
@@ -137,6 +137,38 @@ async function main(): Promise<void> {
     check(veggie?.data.startTime === "09:00" && veggie?.data.endTime === "22:30", "Excel time cells", veggie?.data);
     check(veggie?.data.image === "", "empty image stored as empty string");
     check(veggie?.subcategory?.kind === "existing", "existing subcategory matched by Arabic name");
+
+    const [small, large] = pepperoni?.data.variations[0]?.options ?? [];
+    check(small?.addons?.length === 0, "option without linked addons", small?.addons);
+    check(
+        JSON.stringify(large?.addons) === JSON.stringify([
+            { addonId: "addon-ketchup", price: "5.00", isRequired: false },
+            { addonId: "addon-cheese", price: null, isRequired: true },
+        ]),
+        "linked addons: price, main price and required",
+        large?.addons
+    );
+
+    // 4. Bad linked addons are reported, and a file without the new columns still imports
+    const revalidate = async (change: (ws: ExcelJS.Worksheet) => void) => {
+        const copy = new ExcelJS.Workbook();
+        await copy.xlsx.load(filled as unknown as XlsxLoadInput);
+        change(sheet(copy, "Variations"));
+        const buffer = await copy.xlsx.writeBuffer();
+        const result = await parseWorkbook(Buffer.from(buffer as unknown as ArrayBuffer));
+        return { fatal: result.fatalErrors, plan: validateImport(result, lookups()) };
+    };
+    for (const bad of ["Unknown", "Ketchup = abc", "Ketchup = -1", "Ketchup =", "Ketchup, Ketchup = 5", "Cheese"]) {
+        const { plan: p } = await revalidate((ws) => fill(ws, 3, { addons: bad }));
+        check(p.errors.length === 1 && p.errors[0].row === 3, `rejects addons "${bad}"`, p.errors);
+    }
+    const old = await revalidate((ws) => {
+        for (const column of ["addons", "requiredAddons"]) {
+            const col = headerMap(ws).get(column) ?? 0;
+            for (let r = 1; r <= 3; r++) ws.getCell(r, col).value = null;
+        }
+    });
+    check(old.fatal.length === 0 && old.plan.errors.length === 0 && old.plan.counts.options === 2, "older template still works", old);
 
     if (failures > 0) {
         console.error(`\n${failures} check(s) failed`);

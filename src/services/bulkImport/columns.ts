@@ -213,6 +213,14 @@ export const VARIATION_COLUMNS = {
         header: "weightValue", type: "decimal", required: false, width: 13,
         note: "Weight-group options only (required there): the weight of this option in the food's weight_unit, greater than 0, at most 3 decimals, unique inside the group. Must be empty for normal variations. The option's additionalPrice is an optional extra fee (normally 0): the weight itself is priced as weight × price.",
     },
+    addons: {
+        header: "addons", type: "list", required: false, width: 36,
+        note: "Optional. Addons offered only with this option, comma-separated. Add = and a price to set the price for this option, e.g. Cheese topping, Olives = 5. Without a price, the addon's main price is used. Do not also write these addons in the Foods sheet: those are offered with every option.",
+    },
+    requiredAddons: {
+        header: "requiredAddons", type: "list", required: false, width: 36,
+        note: "Optional. Same as addons, but the customer must select them when choosing this option.",
+    },
 } as const satisfies ColumnSpecs;
 
 export type SubcategoryColumns = typeof SUBCATEGORY_COLUMNS;
