@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { taxes, branches, food, subcategories } from "../../models/schema";
 import { eq, and, desc, inArray, count, or, like } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest, NotFound } from "../../Errors";
 import { v4 as uuidv4 } from "uuid";
@@ -65,7 +66,7 @@ async function enrichTaxes(items: TaxRow[], restaurantId: string, lang: Language
             ? db
                 .select({ id: food.id, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr })
                 .from(food)
-                .where(and(eq(food.restaurantid, restaurantId), inArray(food.id, allFoodIds)))
+                .where(and(eq(food.restaurantid, restaurantId), inArray(food.id, allFoodIds), activeFoodCondition))
             : Promise.resolve([]),
     ]);
 
@@ -310,7 +311,7 @@ export const getFoods = async (req: Request, res: Response) => {
     const taxId = req.query.taxId as string | undefined;
     const subcategoryId = req.query.subcategoryId as string | undefined;
 
-    const conditions: any[] = [eq(food.restaurantid, restaurantId)];
+    const conditions: any[] = [eq(food.restaurantid, restaurantId), activeFoodCondition];
 
     if (taxId) {
         const tax = await findTax(taxId, restaurantId);

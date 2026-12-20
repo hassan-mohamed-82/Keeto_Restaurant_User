@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { noteGroups, noteItems, food } from "../../models/schema";
 import { eq, and, desc, inArray, or, like, count, sql } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest, NotFound } from "../../Errors";
 import { v4 as uuidv4 } from "uuid";
@@ -224,7 +225,8 @@ export const getNoteGroupById = async (req: Request, res: Response) => {
         .where(
             and(
                 eq(food.group_note_id, id),
-                eq(food.restaurantid, restaurantId)
+                eq(food.restaurantid, restaurantId),
+                activeFoodCondition
             )
         );
 
@@ -473,7 +475,7 @@ export const assignNoteGroupToFood = async (req: Request, res: Response) => {
     const [targetFood] = await db
         .select()
         .from(food)
-        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId)))
+        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId), activeFoodCondition))
         .limit(1);
 
     if (!targetFood) {

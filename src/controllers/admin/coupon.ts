@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { coupons, couponUsages, couponRestaurants, food } from "../../models/schema";
 import { eq, and, sql, inArray, or } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
@@ -24,7 +25,7 @@ async function resolveFoods(foodIds: any): Promise<{ id: string; name: string; n
     return db
         .select({ id: food.id, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr })
         .from(food)
-        .where(inArray(food.id, ids));
+        .where(and(inArray(food.id, ids), activeFoodCondition));
 }
 
 // ========================================================

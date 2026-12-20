@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { images, subcategories, food, discounts , branches } from "../../models/schema";
 import { eq, and, isNull, or } from "drizzle-orm";
+import { activeFoodCondition, activeSubcategoryCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { NotFound } from "../../Errors/NotFound";
 import { BadRequest } from "../../Errors/BadRequest";
@@ -156,8 +157,8 @@ export const getAllImages = async (req: Request, res: Response) => {
         })
         .from(images)
         .leftJoin(branches, eq(images.branchId, branches.id))
-        .leftJoin(subcategories, eq(images.subcategoryId, subcategories.id))
-        .leftJoin(food, eq(images.foodId, food.id))
+        .leftJoin(subcategories, and(eq(images.subcategoryId, subcategories.id), activeSubcategoryCondition))
+        .leftJoin(food, and(eq(images.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(images.discountId, discounts.id))
         .where(and(...conditions));
 
@@ -206,8 +207,8 @@ export const getImageById = async (req: Request, res: Response) => {
         })
         .from(images)
         .leftJoin(branches, eq(images.branchId, branches.id))
-        .leftJoin(subcategories, eq(images.subcategoryId, subcategories.id))
-        .leftJoin(food, eq(images.foodId, food.id))
+        .leftJoin(subcategories, and(eq(images.subcategoryId, subcategories.id), activeSubcategoryCondition))
+        .leftJoin(food, and(eq(images.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(images.discountId, discounts.id))
         .where(and(eq(images.id, id), eq(images.restaurantid, restaurantId)))
         .limit(1);

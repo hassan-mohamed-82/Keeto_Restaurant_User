@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { popup, subcategories, food, discounts, discountRestaurants } from "../../models/schema";
 import { eq, and, or, sql } from "drizzle-orm";
+import { activeFoodCondition, activeSubcategoryCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
@@ -20,7 +21,7 @@ export const validateTargetEntity = async (
         const [sub] = await db
             .select({ id: subcategories.id, restaurantId: subcategories.restaurantId })
             .from(subcategories)
-            .where(eq(subcategories.id, subcategoryId))
+            .where(and(eq(subcategories.id, subcategoryId), activeSubcategoryCondition))
             .limit(1);
         if (!sub) throw new NotFound("Subcategory not found");
         if (sub.restaurantId && sub.restaurantId !== restaurantId) {
@@ -29,7 +30,7 @@ export const validateTargetEntity = async (
     }
 
     if (foodId) {
-        const [item] = await db.select({ id: food.id, restaurantid: food.restaurantid }).from(food).where(eq(food.id, foodId)).limit(1);
+        const [item] = await db.select({ id: food.id, restaurantid: food.restaurantid }).from(food).where(and(eq(food.id, foodId), activeFoodCondition)).limit(1);
         if (!item) throw new NotFound("Product not found");
         if (item.restaurantid !== restaurantId) throw new BadRequest("Product does not belong to this restaurant");
     }
@@ -228,8 +229,8 @@ export const getAllPopups = async (req: Request, res: Response) => {
             updatedAt: popup.updatedAt,
         })
         .from(popup)
-        .leftJoin(subcategories, eq(popup.subcategoryId, subcategories.id))
-        .leftJoin(food, eq(popup.foodId, food.id))
+        .leftJoin(subcategories, and(eq(popup.subcategoryId, subcategories.id), activeSubcategoryCondition))
+        .leftJoin(food, and(eq(popup.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(popup.discountId, discounts.id))
         .where(eq(popup.restaurantId, restaurantId));
 
@@ -282,8 +283,8 @@ export const getPopupById = async (req: Request, res: Response) => {
             updatedAt: popup.updatedAt,
         })
         .from(popup)
-        .leftJoin(subcategories, eq(popup.subcategoryId, subcategories.id))
-        .leftJoin(food, eq(popup.foodId, food.id))
+        .leftJoin(subcategories, and(eq(popup.subcategoryId, subcategories.id), activeSubcategoryCondition))
+        .leftJoin(food, and(eq(popup.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(popup.discountId, discounts.id))
         .where(and(eq(popup.id, id), eq(popup.restaurantId, restaurantId)))
         .limit(1);

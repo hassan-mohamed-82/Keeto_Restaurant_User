@@ -32,6 +32,8 @@ import { BadRequest } from "../../Errors/BadRequest";
 import { v4 as uuidv4 } from "uuid";
 import { saveBase64Image, handleImageUpdate } from "../../utils/handleImages";
 import { activeFoodCondition } from "../../helpers/foodConditions";
+import { getFoodWeightClosures } from "../../helpers/weightRequestClosure.helper";
+import { isClosedForBranch, parseClosureModule } from "../../helpers/weightRequestClosure.rules";
 import { upsertFoodPricingOverride, upsertVariantPricingOverride } from "../../helpers/pricing.overrides";
 import {
     MENU_MESSAGES,
@@ -316,6 +318,12 @@ export const getAllFoods = async (req: Request, res: Response) => {
             .where(inArray(foodIngredients.foodId, foodIds))
         : [];
 
+    // Weight-request switch for ?branchId= (or the staff branch) and ?serviceModule=;
+    // without them, true only when closed in every branch / for every module
+    const branchId = (req.query.branchId as string)?.trim() || req.user?.branchId || null;
+    const weightClosures = await getFoodWeightClosures(foodIds);
+    const serviceModule = parseClosureModule(req.query.serviceModule);
+
     const allFoods = rawFoods.map(f => {
         const foodVars = allVars.filter(v => v.foodId === f.id).map(v => ({
             ...v, options: allOpts.filter(o => o.variationId === v.id)
@@ -347,6 +355,7 @@ export const getAllFoods = async (req: Request, res: Response) => {
             discount_type: f.discount_type, discount_value: f.discount_value, Maximum_Purchase: f.Maximum_Purchase,
             points: f.points ?? 0, hiddenprice: f.hiddenprice,
             sold_by: f.sold_by, weight_unit: f.weight_unit, allow_custom_weight: f.allow_custom_weight,
+            isWeightRequestClosed: isClosedForBranch(weightClosures.get(f.id), branchId, serviceModule),
             stock_type: f.stock_type, createdAt: f.createdAt, updatedAt: f.updatedAt,
             isDeleted: f.isDeleted, deletedAt: f.deletedAt,
             variations: foodVars, restaurant: f.restaurant,
@@ -422,10 +431,14 @@ export const getFoodById = async (req: Request, res: Response) => {
         addonsDetails = await db.select().from(addons).where(inArray(addons.id, cleanAddonsArray));
     }
 
+    const weightClosure = (await getFoodWeightClosures([id])).get(id);
+    const branchId = (req.query.branchId as string)?.trim() || req.user?.branchId || null;
+
     return SuccessResponse(res, {
         message: "Get food by id success",
         data: {
             ...foodItem[0],
+            isWeightRequestClosed: isClosedForBranch(weightClosure, branchId, parseClosureModule(req.query.serviceModule)),
             branches: branchPrices, // 🔥 إرجاع أسعار الفروع للأدمن
             addonsId: cleanAddonsArray,
             addonsDetails: addonsDetails,
@@ -1767,6 +1780,10 @@ export const getActiveInStockFoods = async (req: Request | any, res: Response) =
     const addonsMap = new Map(dbAddons.map((a) => [a.id, a]));
     const optionAddonLinks = (await loadOptionAddonLinks(db, allOpts.map((o) => o.id))).filter((l) => l.status !== "inactive");
 
+    const branchId = (req.query.branchId as string)?.trim() || req.user?.branchId || null;
+    const weightClosures = await getFoodWeightClosures(foodIds);
+    const serviceModule = parseClosureModule(req.query.serviceModule);
+
     const data = rawFoods.map((f) => {
         const foodVars = allVars
             .filter((v) => v.foodId === f.id)
@@ -1832,6 +1849,7 @@ export const getActiveInStockFoods = async (req: Request | any, res: Response) =
             sold_by: f.sold_by || "unit",
             weight_unit: f.weight_unit || null,
             allow_custom_weight: f.allow_custom_weight ?? false,
+            isWeightRequestClosed: isClosedForBranch(weightClosures.get(f.id), branchId, serviceModule),
             category: {
                 id: f.categoryid,
                 name: f.category_name,
@@ -1894,8 +1912,8 @@ export const bulkApplyFoodDiscount = async (req: Request, res: Response) => {
     }
 
     const whereClause = hasSpecificTarget
-        ? and(eq(food.restaurantid, restaurantId), or(...targetConditions))
-        : eq(food.restaurantid, restaurantId);
+        ? and(eq(food.restaurantid, restaurantId), activeFoodCondition, or(...targetConditions))
+        : and(eq(food.restaurantid, restaurantId), activeFoodCondition);
 
     const discountValueToStore = discountValNum !== null && discountValNum > 0
         ? discountValNum.toFixed(2)

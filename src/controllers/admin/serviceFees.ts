@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { serviceFees, branches, subcategories, food } from "../../models/schema";
 import { eq, and, desc, inArray, count, or, like } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest, NotFound } from "../../Errors";
 import { v4 as uuidv4 } from "uuid";
@@ -481,7 +482,7 @@ export const getFoods = async (req: Request, res: Response) => {
         req.body?.subcategory_id ||
         req.body?.subcategoryId;
 
-    const conditions = [eq(food.restaurantid, restaurantId)];
+    const conditions = [eq(food.restaurantid, restaurantId), activeFoodCondition];
     if (subcategoryId && typeof subcategoryId === "string") {
         conditions.push(eq(food.subcategoryid, subcategoryId));
     }

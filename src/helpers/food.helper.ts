@@ -11,6 +11,7 @@ import {
     variantPricingOverrides,
 } from "../models/schema";
 import { eq, and, inArray, or, isNull } from "drizzle-orm";
+import { activeFoodCondition } from "../helpers/foodConditions";
 import { db } from "../models/connection";
 
 export interface FoodAvailabilityCheckParams {
@@ -188,8 +189,8 @@ export const checkFoodAvailabilityInBranch = async ({
         .from(food)
         .where(
             restaurantId
-                ? and(eq(food.id, foodId), eq(food.restaurantid, restaurantId))
-                : eq(food.id, foodId)
+                ? and(eq(food.id, foodId), eq(food.restaurantid, restaurantId), activeFoodCondition)
+                : and(eq(food.id, foodId), activeFoodCondition)
         )
         .limit(1);
 

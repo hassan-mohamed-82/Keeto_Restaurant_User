@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { ingredientCategories, ingredients, foodIngredients, food } from "../../models/schema";
 import { eq, and, inArray } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { v4 as uuidv4 } from "uuid";
@@ -189,7 +190,8 @@ export const getFoodsByIngredient = async (req: Request, res: Response) => {
     .innerJoin(food, eq(foodIngredients.foodId, food.id))
     .where(and(
         eq(foodIngredients.ingredientId, id),
-        eq(food.restaurantid, restaurantId as string) 
+        eq(food.restaurantid, restaurantId as string),
+        activeFoodCondition
     ));
 
     return SuccessResponse(res, { 

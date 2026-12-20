@@ -24,6 +24,7 @@ import {
     branchMenuItems,
 } from "../models/schema";
 import { eq, and, inArray } from "drizzle-orm";
+import { activeFoodCondition } from "../helpers/foodConditions";
 import { isLocationInZone } from "../utils/geo";
 import { BadRequest } from "../Errors/BadRequest";
 import { NotFound } from "../Errors/NotFound";
@@ -184,7 +185,7 @@ export const calculateCalculatedPrice = async (
     const [foodRow, foodOverrides, branchMenuRow, variantOverrideRows, baseVariantRows] = await Promise.all([
         db.select({ price: food.price, status: food.status, isOutOfStock: food.isOutOfStock })
             .from(food)
-            .where(eq(food.id, foodId))
+            .where(and(eq(food.id, foodId), activeFoodCondition))
             .limit(1),
         fetchFoodOverrides(db, foodId, branchId, serviceModule),
         db.select({
@@ -335,7 +336,7 @@ export const productData = async (
             points: food.points
         })
         .from(food)
-        .where(eq(food.id, foodId))
+        .where(and(eq(food.id, foodId), activeFoodCondition))
         .limit(1),
 
         fetchFoodOverrides(db, foodId, branchId, serviceModule),

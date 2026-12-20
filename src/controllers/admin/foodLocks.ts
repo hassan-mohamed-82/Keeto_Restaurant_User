@@ -11,6 +11,7 @@ import {
     branchSubcategories,
 } from "../../models/schema";
 import { eq, and, inArray, ne } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
@@ -44,7 +45,7 @@ export const toggleBranchFoodLock = async (req: Request, res: Response) => {
     const [foodCheck] = await db
         .select({ id: food.id, subcategoryid: food.subcategoryid, isOutOfStock: food.isOutOfStock })
         .from(food)
-        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId)))
+        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId), activeFoodCondition))
         .limit(1);
     if (!foodCheck) throw new NotFound("Food item not found in master catalog");
 
@@ -87,7 +88,8 @@ export const toggleBranchFoodLock = async (req: Request, res: Response) => {
             .from(food)
             .where(and(
                 eq(food.subcategoryid, subcategoryId),
-                eq(food.restaurantid, restaurantId)
+                eq(food.restaurantid, restaurantId),
+                activeFoodCondition
             ));
 
         const allFoodIds = allSubcatFoods.map((f) => f.id);
@@ -225,7 +227,7 @@ export const toggleIngredientLock = async (req: Request, res: Response) => {
         // التأكد إن الأكلة تخص المطعم
         const foodCheck = await db.select({ id: food.id, isOutOfStock: food.isOutOfStock })
             .from(food)
-            .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId)))
+            .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId), activeFoodCondition))
             .limit(1);
         if (!foodCheck[0]) throw new NotFound("Food not found or does not belong to your restaurant");
 

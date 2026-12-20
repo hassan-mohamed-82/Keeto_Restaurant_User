@@ -10,6 +10,7 @@ import {
 } from "../../models/schema";
 import { foodPricingOverrides } from "../../models/schema/admin/channelPricing";
 import { eq, and, sql, isNull } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { alias } from "drizzle-orm/mysql-core";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
@@ -58,7 +59,7 @@ export const assignFoodToBranch = async (req: Request, res: Response) => {
 
     // التأكد إن الأكلة دي موجودة فعلاً في الكتالوج بتاع المطعم ده
     const foodCheck = await db.select().from(food)
-        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId))).limit(1);
+        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId), activeFoodCondition)).limit(1);
     if (!foodCheck[0]) throw new NotFound("Food item not found in master catalog");
 
     const isNewAssignment = await db.transaction(async (tx) => {
@@ -169,7 +170,7 @@ export const getBranchMenu = async (req: Request, res: Response) => {
             eq(branchPriceOverride.status, "active")
         ))
         .leftJoin(categories, eq(food.categoryid, categories.id))
-        .where(eq(food.restaurantid, restaurantId));
+        .where(and(eq(food.restaurantid, restaurantId), activeFoodCondition));
 
     // استخراج المنتجات غير المتاحة بسبب مكون أساسي مفقود في الفرع
     const lockedEssentialIngredients = await db.select({
@@ -350,7 +351,7 @@ export const getRestaurantSelectData = async (req: Request, res: Response) => {
             name: food.name,
         })
             .from(food)
-            .where(eq(food.restaurantid, restaurantId))
+            .where(and(eq(food.restaurantid, restaurantId), activeFoodCondition))
     ]);
 
     const responseData = { branches: myBranches, foods: myFoods };
@@ -378,7 +379,8 @@ export const updateMasterFoodItem = async (req: Request, res: Response) => {
     const existingFood = await db.select().from(food)
         .where(and(
             eq(food.id, id),
-            eq(food.restaurantid, restaurantId)
+            eq(food.restaurantid, restaurantId),
+            activeFoodCondition
         )).limit(1);
 
     if (!existingFood[0]) {

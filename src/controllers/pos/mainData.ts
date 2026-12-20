@@ -3,6 +3,7 @@ import { db } from "../../models/connection";
 
 import { categories, subcategories, food, } from "../../models/schema";
 import { eq, inArray, sql, and, or } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { UnauthorizedError } from "../../Errors";
@@ -103,6 +104,7 @@ export async function products(req: Request, res: Response) {
 
     // 2. بناء شروط الاستعلام بشكل ديناميكي لتجنب التكرار
     const queryConditions = [
+        activeFoodCondition,
         eq(food.status, "active"),
         eq(food.restaurantid, restaurantId),
         eq(food.isOutOfStock, false),

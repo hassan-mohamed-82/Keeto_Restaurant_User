@@ -25,6 +25,13 @@ export const invalidateCache = (req: Request, res: Response, next: NextFunction)
                     const restaurantKeys = await redis.keys('restaurant_details:*');
                     if (restaurantKeys.length > 0) await redis.del(...restaurantKeys);
 
+                    // Admin branch menu / food dropdowns (otherwise a deleted food stays listed until the cache expires)
+                    const branchMenuKeys = await redis.keys('admin:branch_menu:*');
+                    if (branchMenuKeys.length > 0) await redis.del(...branchMenuKeys);
+
+                    const branchSelectKeys = await redis.keys('admin:branch_select:*');
+                    if (branchSelectKeys.length > 0) await redis.del(...branchSelectKeys);
+
                     console.log("Admin modified data - Successfully invalidated Redis caches.");
                 } catch (err) {
                     console.error("Redis Cache invalidation error:", err);

@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { popup, subcategories, food, discounts } from "../../models/schema";
 import { eq, and, gte, lte } from "drizzle-orm";
+import { activeFoodCondition, activeSubcategoryCondition } from "../../helpers/foodConditions";
 import { NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 
@@ -39,8 +40,8 @@ export const getActivePopups = async (req: Request, res: Response) => {
             endDate: popup.endDate,
         })
         .from(popup)
-        .leftJoin(subcategories, eq(popup.subcategoryId, subcategories.id))
-        .leftJoin(food, eq(popup.foodId, food.id))
+        .leftJoin(subcategories, and(eq(popup.subcategoryId, subcategories.id), activeSubcategoryCondition))
+        .leftJoin(food, and(eq(popup.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(popup.discountId, discounts.id))
         .where(
             and(
@@ -87,8 +88,8 @@ export const getPopupById = async (req: Request, res: Response) => {
             endDate: popup.endDate,
         })
         .from(popup)
-        .leftJoin(subcategories, eq(popup.subcategoryId, subcategories.id))
-        .leftJoin(food, eq(popup.foodId, food.id))
+        .leftJoin(subcategories, and(eq(popup.subcategoryId, subcategories.id), activeSubcategoryCondition))
+        .leftJoin(food, and(eq(popup.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(popup.discountId, discounts.id))
         .where(
             and(

@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { food, recommendedFoods } from "../../models/schema";
 import { eq, and, inArray, asc } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { alias } from "drizzle-orm/mysql-core";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
@@ -35,7 +36,7 @@ export const assignRecommendedProducts = async (req: Request, res: Response) => 
     const [basicFood] = await db
         .select()
         .from(food)
-        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId)))
+        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId), activeFoodCondition))
         .limit(1);
 
     if (!basicFood) {
@@ -53,7 +54,8 @@ export const assignRecommendedProducts = async (req: Request, res: Response) => 
             .where(
                 and(
                     eq(food.restaurantid, restaurantId),
-                    inArray(food.id, cleanRecommendedIds)
+                    inArray(food.id, cleanRecommendedIds),
+                    activeFoodCondition
                 )
             );
 
@@ -114,7 +116,7 @@ export const getRecommendedProductsByFoodId = async (req: Request, res: Response
     const [basicFood] = await db
         .select({ id: food.id, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr, image: food.image })
         .from(food)
-        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId)))
+        .where(and(eq(food.id, foodId), eq(food.restaurantid, restaurantId), activeFoodCondition))
         .limit(1);
 
     if (!basicFood) {
@@ -146,7 +148,8 @@ export const getRecommendedProductsByFoodId = async (req: Request, res: Response
         .where(
             and(
                 eq(recommendedFoods.foodId, foodId),
-                eq(recommendedFoods.restaurantId, restaurantId)
+                eq(recommendedFoods.restaurantId, restaurantId),
+                activeFoodCondition
             )
         )
         .orderBy(asc(recommendedFoods.sortOrder));
@@ -207,7 +210,8 @@ export const getFoodsForSelect = async (req: Request, res: Response) => {
         .where(
             and(
                 eq(food.restaurantid, restaurantId),
-                eq(food.status, "active")
+                eq(food.status, "active"),
+                activeFoodCondition
             )
         );
 

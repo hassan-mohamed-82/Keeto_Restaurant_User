@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { offers, offerFoods, branches, food, foodVariations, variationOptions, addons } from "../../models/schema";
 import { eq, and, desc, inArray, count, or, like, isNull, sql } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest, NotFound } from "../../Errors";
 import { v4 as uuidv4 } from "uuid";
@@ -167,7 +168,7 @@ async function fetchAndEnrichOfferFoods(offerIds: string[], lang: Language = "en
                     addonsId: food.addonsId,
                 })
                 .from(food)
-                .where(inArray(food.id, foodIds))
+                .where(and(inArray(food.id, foodIds), activeFoodCondition))
             : Promise.resolve([]),
         allOptionIds.length > 0
             ? db
@@ -444,7 +445,8 @@ async function enrichOffersWithBranchesAndFoods<
             .where(
                 and(
                     eq(food.restaurantid, restaurantId),
-                    inArray(food.id, missingOfferFoodIds)
+                    inArray(food.id, missingOfferFoodIds),
+                    activeFoodCondition
                 )
             );
         for (const f of legacyFoods) {
@@ -660,7 +662,7 @@ export const createOffer = async (req: Request, res: Response) => {
     const existingFoods = await db
         .select({ id: food.id })
         .from(food)
-        .where(and(eq(food.restaurantid, restaurantId), inArray(food.id, distinctFoodIds)));
+        .where(and(eq(food.restaurantid, restaurantId), inArray(food.id, distinctFoodIds), activeFoodCondition));
 
     if (existingFoods.length !== distinctFoodIds.length) {
         throw new BadRequest("One or more foods not found or do not belong to this restaurant");
@@ -965,7 +967,7 @@ export const updateOffer = async (req: Request, res: Response) => {
         const existingFoods = await db
             .select({ id: food.id })
             .from(food)
-            .where(and(eq(food.restaurantid, restaurantId), inArray(food.id, distinctFoodIds)));
+            .where(and(eq(food.restaurantid, restaurantId), inArray(food.id, distinctFoodIds), activeFoodCondition));
 
         if (existingFoods.length !== distinctFoodIds.length) {
             throw new BadRequest("One or more foods not found or do not belong to this restaurant");
@@ -1215,7 +1217,8 @@ export const getOfferFoods = async (req: Request, res: Response) => {
                 .where(
                     and(
                         eq(food.restaurantid, restaurantId),
-                        inArray(food.id, legacyFoodIds)
+                        inArray(food.id, legacyFoodIds),
+                        activeFoodCondition
                     )
                 );
 

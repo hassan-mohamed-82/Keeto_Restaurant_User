@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { food, pointsProducts } from "../../models/schema";
 import { eq, and, inArray } from "drizzle-orm";
+import { activeFoodCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { NotFound } from "../../Errors/NotFound";
 import { BadRequest } from "../../Errors/BadRequest";
@@ -29,7 +30,7 @@ export const getFoodsForPointsSelect = async (req: Request, res: Response) => {
             status: food.status,
         })
         .from(food)
-        .where(and(eq(food.restaurantid, restaurantId), eq(food.status, "active")));
+        .where(and(eq(food.restaurantid, restaurantId), eq(food.status, "active"), activeFoodCondition));
 
     // 2. Which foods are already enrolled?
     const enrolled = await db
@@ -77,7 +78,7 @@ export const getPointsProducts = async (req: Request, res: Response) => {
             foodStatus: food.status,
         })
         .from(pointsProducts)
-        .leftJoin(food, eq(pointsProducts.foodId, food.id))
+        .innerJoin(food, and(eq(pointsProducts.foodId, food.id), activeFoodCondition))
         .where(eq(pointsProducts.restaurantId, restaurantId));
 
     return SuccessResponse(res, {
@@ -120,7 +121,7 @@ export const enrollPointsProducts = async (req: Request, res: Response) => {
     const existingFoods = await db
         .select({ id: food.id, points: food.points, name: food.name })
         .from(food)
-        .where(and(inArray(food.id, rawIds), eq(food.restaurantid, restaurantId)));
+        .where(and(inArray(food.id, rawIds), eq(food.restaurantid, restaurantId), activeFoodCondition));
 
     if (existingFoods.length !== rawIds.length) {
         throw new BadRequest("One or more food items not found or don't belong to your restaurant");
