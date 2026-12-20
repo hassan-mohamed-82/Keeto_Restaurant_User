@@ -276,6 +276,7 @@ async function fetchAndEnrichOfferFoods(offerIds: string[], lang: Language = "en
         }
 
         const foodItem = foodMap.get(row.foodId);
+        if (!foodItem) continue; // deleted food
         const variations = Array.isArray(row.variations)
             ? (row.variations as Array<{ variationId?: string | null; options: string[] }>)
             : [];
