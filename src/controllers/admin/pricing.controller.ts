@@ -12,6 +12,9 @@ import {
     branchSubcategories,
 } from "../../models/schema";
 import { eq, and, isNull, sql, inArray, or } from "drizzle-orm";
+import { activeFoodCondition, activeSubcategoryCondition } from "../../helpers/foodConditions";
+import { getFoodWeightClosures, getSubcategoryWeightClosures } from "../../helpers/weightRequestClosure.helper";
+import { isClosedForScope, mergeUnavailableBranches, type WeightRequestClosure } from "../../helpers/weightRequestClosure.rules";
 import { alias } from "drizzle-orm/mysql-core";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
@@ -190,7 +193,7 @@ export const upsertFoodWithPricing = async (req: Request, res: Response) => {
             const [existingFood] = await tx
                 .select({ id: food.id })
                 .from(food)
-                .where(eq(food.id, foodId))
+                .where(and(eq(food.id, foodId), activeFoodCondition))
                 .limit(1);
 
             if (!existingFood) throw new NotFound(`Food with ID ${foodId} not found`);
@@ -333,6 +336,42 @@ export const upsertFoodWithPricing = async (req: Request, res: Response) => {
     });
 };
 
+/**
+ * Adds the weight-request switch to the dynamic menu's foods and subcategories.
+ * isWeightRequestClosed = closed for every requested branch and module; unavailableBranches says exactly where.
+ */
+const withWeightRequestState = async (
+    menu: any[],
+    subcategoryList: any[],
+    branchIds: string[],
+    serviceModules: string[]
+) => {
+    const [foodClosures, subcategoryClosures] = await Promise.all([
+        getFoodWeightClosures(menu.map((f) => f.id)),
+        getSubcategoryWeightClosures(menu.map((f) => f.subcategoryId)),
+    ]);
+    const isClosed = (closure?: WeightRequestClosure) => isClosedForScope(closure, branchIds, serviceModules);
+    const state = (closure?: WeightRequestClosure) => ({
+        isWeightRequestClosed: isClosed(closure),
+        unavailableBranches: (mergeUnavailableBranches([], closure) ?? [])
+            .filter((b) => branchIds.length === 0 || branchIds.includes(b.id))
+            .map((b) => ({
+                ...b,
+                serviceModules: b.serviceModules.filter((m) => serviceModules.length === 0 || serviceModules.includes(m)),
+            }))
+            .filter((b) => b.serviceModules.length > 0),
+    });
+    return {
+        menu: menu.map((f) => ({
+            ...f,
+            ...state(foodClosures.get(f.id)),
+            // the food's own switch is locked while its subcategory is closed
+            closedBySubcategory: f.sold_by === "weight" && isClosed(subcategoryClosures.get(f.subcategoryId)),
+        })),
+        subcategories: subcategoryList.map((s) => ({ ...s, ...state(subcategoryClosures.get(s.id)) })),
+    };
+};
+
 // ============================================================================
 // 3. CONTROLLER: Get Dynamic Menu with Pricing Hierarchy (User App & Admin)
 // Supports single branch/module or collection of branchIds and serviceModules
@@ -410,7 +449,8 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
 
 
     const foodConditions: any[] = [
-        eq(food.restaurantid, restaurantId)
+        eq(food.restaurantid, restaurantId),
+        activeFoodCondition,
         // eq(food.status, "active"),
     ];
 
@@ -449,6 +489,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
                 globalStatus: food.status,
                 globalIsOutOfStock: food.isOutOfStock,
                 points: food.points,
+                sold_by: food.sold_by,
                 branchStatus: branchMenuItems.status,
                 branchStockType: branchMenuItems.stockType,
                 branchStockQty: branchMenuItems.stockQty,
@@ -630,6 +671,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
                 mainBasePrice: item.mainBasePrice,
                 channel: item.channel,
                 points: item.points,
+                sold_by: item.sold_by,
                 branchStatus: (item.branchStatus as "active" | "inactive") || null,
                 branchPriceStatus: (item.branchOverrideStatus as "active" | "inactive") || null,
                 status: effectiveStatus,
@@ -662,7 +704,8 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
                 .where(
                     and(
                         eq(food.restaurantid, restaurantId!),
-                        inArray(food.subcategoryid, uniqueSubcategoryIds)
+                        inArray(food.subcategoryid, uniqueSubcategoryIds),
+                        activeFoodCondition
                     )
                 );
 
@@ -709,7 +752,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
                     isOutOfStock: subcategories.isOutOfStock,
                 })
                 .from(subcategories)
-                .where(inArray(subcategories.id, uniqueSubcategoryIds));
+                .where(and(inArray(subcategories.id, uniqueSubcategoryIds), activeSubcategoryCondition));
 
             for (const sub of subcategoryData) {
                 const rollup = rollupMap[sub.id];
@@ -744,8 +787,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
                 categoryId: categoryId || null,
                 serviceModule: singleModule || "all",
                 serviceModules,
-                subcategories: subcategoryResult,
-                menu: finalMenu,
+                ...(await withWeightRequestState(finalMenu, subcategoryResult, branchIds, serviceModules)),
             },
         });
     }
@@ -767,6 +809,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
             globalStatus: food.status,
             isOutOfStock: food.isOutOfStock,
             points: food.points,
+            sold_by: food.sold_by,
         })
         .from(food)
         .where(and(...foodConditions));
@@ -995,6 +1038,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
             mainBasePrice: f.mainBasePrice,
             channel: f.channel,
             points: f.points,
+            sold_by: f.sold_by,
             branchStatus: branchItem?.status || null,
             branchPriceStatus: singleBranchPriceOverride?.status || null,
             status: effectiveStatus,
@@ -1026,7 +1070,8 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
             .where(
                 and(
                     eq(food.restaurantid, restaurantId!),
-                    inArray(food.subcategoryid, uniqueSubcategoryIds)
+                    inArray(food.subcategoryid, uniqueSubcategoryIds),
+                        activeFoodCondition
                 )
             );
 
@@ -1078,7 +1123,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
                 isOutOfStock: subcategories.isOutOfStock,
             })
             .from(subcategories)
-            .where(inArray(subcategories.id, uniqueSubcategoryIds));
+            .where(and(inArray(subcategories.id, uniqueSubcategoryIds), activeSubcategoryCondition));
 
         for (const sub of subcategoryData) {
             const rollup = rollupMap[sub.id];
@@ -1114,8 +1159,7 @@ export const getMenuWithDynamicPricing = async (req: Request, res: Response) => 
             serviceModules,
             subcategoryId: subcategoryId || null,
             categoryId: categoryId || null,
-            subcategories: subcategoryResult,
-            menu: finalMenu,
+            ...(await withWeightRequestState(finalMenu, subcategoryResult, branchIds, serviceModules)),
         },
     });
 };
@@ -1128,7 +1172,7 @@ export const getFoodForPricing = async (req: Request, res: Response) => {
     if (!restaurantId) throw new BadRequest("Restaurant ID missing or unauthorized");
 
     const channelParam = ((req.query.channel || "all") as string).trim().toLowerCase();
-    const foodConds: any[] = [eq(food.restaurantid, restaurantId)];
+    const foodConds: any[] = [eq(food.restaurantid, restaurantId), activeFoodCondition];
     if (channelParam && (channelParam === "online" || channelParam === "pos")) {
         const cond = or(eq(food.channel, channelParam as "online" | "pos"), eq(food.channel, "all"));
         if (cond) foodConds.push(cond);

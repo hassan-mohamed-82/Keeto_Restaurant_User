@@ -20,6 +20,7 @@ import {
     bulkApplyFoodDiscount,
     changeFoodOrderLevel,
 } from "../../controllers/admin/food";
+import { toggleFoodWeightRequest } from "../../controllers/admin/weightRequestClosures";
 import {
     assignIngredientsToFood,
     getFoodRecipe,
@@ -75,6 +76,10 @@ router.put("/status/:id", hasPermission("food", "update"), catchAsync(changeFood
 router.put("/:id/branch/:branchId/status", hasPermission("food", "update"), catchAsync(changeFoodStatus));
 // ✅ Toggle food out-of-stock (global, with optional branchId for subcategory cascade)
 router.put("/:id/branch/:branchId/out-of-stock", hasPermission("food", "update"), catchAsync(toggleFoodOutOfStock));
+
+// Open / close weight requests for a food (one branch, or all branches when no branch is given)
+router.put("/:id/branch/:branchId/weight-request", hasPermission("food", "update"), catchAsync(toggleFoodWeightRequest));
+router.put("/:id/weight-request", hasPermission("food", "update"), catchAsync(toggleFoodWeightRequest));
 
 // ✅ Change food order level
 router.put("/:id/order-level", hasPermission("food", "update"), catchAsync(changeFoodOrderLevel));

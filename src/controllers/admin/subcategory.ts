@@ -17,6 +17,8 @@ import { v4 as uuidv4 } from "uuid";
 import redis from "../../config/redis";
 import { handleImageUpdate } from "../../utils/handleImages";
 import { activeFoodCondition } from "../../helpers/foodConditions";
+import { getSubcategoryWeightClosures } from "../../helpers/weightRequestClosure.helper";
+import { isClosedForBranch, parseClosureModule } from "../../helpers/weightRequestClosure.rules";
 import { MENU_MESSAGES, getMissingSubcategoryFields } from "../../helpers/menu.rules";
 import { insertSubcategory } from "../../helpers/menu.insert";
 import { parseBooleanInput } from "../../helpers/weightPricing.helper";
@@ -148,6 +150,8 @@ export const getAllSubcategories = async (req: Request, res: Response) => {
     // Fetch all addons for this restaurant to map them
     const allAddons = await db.select().from(addons).where(eq(addons.restaurantid, restaurantId));
 
+    const weightClosures = await getSubcategoryWeightClosures(allSubcategories.map((sub: any) => sub.id));
+
     const dataWithAddons = allSubcategories.map((sub: any) => {
         let parsedAddonsIds = sub.addonsIds;
         if (typeof sub.addonsIds === 'string') {
@@ -171,6 +175,7 @@ export const getAllSubcategories = async (req: Request, res: Response) => {
             addonsIds: parsedAddonsIds,
             addons: subAddons,
             isBranchActive: isAvailable,
+            isWeightRequestClosed: isClosedForBranch(weightClosures.get(sub.id), branchId, parseClosureModule(req.query.serviceModule)),
         };
     });
 
@@ -256,11 +261,14 @@ export const getSubcategoryById = async (req: Request, res: Response) => {
         ? sub.effectiveStatus === "active"
         : sub.status === "active";
 
+    const weightClosure = (await getSubcategoryWeightClosures([sub.id])).get(sub.id);
+
     const dataWithAddons = {
         ...sub,
         addonsIds: parsedAddonsIds,
         addons: subAddons,
         isBranchActive: isAvailable,
+        isWeightRequestClosed: isClosedForBranch(weightClosure, branchId, parseClosureModule(req.query.serviceModule)),
     };
 
     return SuccessResponse(res, { message: "Get subcategory by id success", data: dataWithAddons });
@@ -599,6 +607,8 @@ export const getSubcategoryBranchAvailability = async (req: Request, res: Respon
 
     const overrideMap = new Map(overrides.map((o) => [o.branchId, o.status]));
 
+    const weightClosure = (await getSubcategoryWeightClosures([subcategoryId])).get(subcategoryId);
+
     const branchList = allBranches.map((b) => {
         const branchStatus = overrideMap.has(b.id)
             ? overrideMap.get(b.id)!
@@ -611,6 +621,8 @@ export const getSubcategoryBranchAvailability = async (req: Request, res: Respon
             branchNameFr: b.nameFr,
             status: branchStatus,
             isAvailable: branchStatus === "active",
+            isWeightRequestClosed: isClosedForBranch(weightClosure, b.id, parseClosureModule(req.query.serviceModule)),
+            weightRequestClosedModules: weightClosure?.closedBranches.find((c) => c.id === b.id)?.serviceModules ?? [],
         };
     });
 
@@ -682,9 +694,14 @@ export const getActiveSubcategoriesByBranch = async (req: Request, res: Response
         )
         .orderBy(asc(subcategories.order_Level));
 
+    const weightClosures = await getSubcategoryWeightClosures(rows.map((r) => r.id));
+
     return SuccessResponse(res, {
         message: "Active subcategories for branch fetched successfully",
-        data: rows,
+        data: rows.map((r) => ({
+            ...r,
+            isWeightRequestClosed: isClosedForBranch(weightClosures.get(r.id), branchId, parseClosureModule(req.query.serviceModule)),
+        })),
     });
 };
 

@@ -10,6 +10,7 @@ import {
     confirmWeightRequest,
     rejectWeightRequest,
 } from "../../controllers/admin/weightRequests";
+import { getWeightRequestClosures } from "../../controllers/admin/weightRequestClosures";
 import { getActiveInStockFoods } from "../../controllers/admin/food";
 import {
     getWeightRequestsQuerySchema,
@@ -36,6 +37,13 @@ router.get(
     "/available-foods",
     hasPermission("weight-requests", "read", true),
     catchAsync(getActiveInStockFoods)
+);
+
+// 1.6 Weight foods / subcategories with their open-closed switch (?branchId=)
+router.get(
+    "/closures",
+    hasPermission("weight-requests", "read", true),
+    catchAsync(getWeightRequestClosures)
 );
 
 // 2. Details of a single weight request

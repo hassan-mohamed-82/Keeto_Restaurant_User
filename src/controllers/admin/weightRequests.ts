@@ -44,6 +44,9 @@ import {
 } from "../../helpers/weightRequest.helper";
 import { notifyUser } from "../../services/socket/socketService";
 import { priceWeightRequestRows } from "../../services/weightRequestPricing.service";
+import { activeFoodCondition } from "../../helpers/foodConditions";
+import { getFoodWeightClosures } from "../../helpers/weightRequestClosure.helper";
+import { isClosedForBranch } from "../../helpers/weightRequestClosure.rules";
 import { calculateCalculatedPrice } from "../../helpers/pricing.helper";
 import { sendPushNotification } from "../../utils/notifications";
 
@@ -644,6 +647,7 @@ export const replaceRestaurantItems = async (req: Request | any, res: Response) 
 
         const existingRestItemMap = new Map(existingRestItems.map((i) => [i.id, i]));
         const retainedIds = new Set<string>();
+        const weightClosures = await getFoodWeightClosures(incomingItems.map((it: any) => it?.foodId), tx);
 
         // Process each incoming item
         for (let i = 0; i < incomingItems.length; i++) {
@@ -663,7 +667,7 @@ export const replaceRestaurantItems = async (req: Request | any, res: Response) 
             const [targetFood] = await tx
                 .select()
                 .from(food)
-                .where(and(eq(food.id, itemInput.foodId), eq(food.restaurantid, restaurantId)))
+                .where(and(eq(food.id, itemInput.foodId), eq(food.restaurantid, restaurantId), activeFoodCondition))
                 .limit(1);
 
             if (!targetFood) {
@@ -672,6 +676,12 @@ export const replaceRestaurantItems = async (req: Request | any, res: Response) 
 
             if (targetFood.status === "inactive" || targetFood.isOutOfStock) {
                 throw new BadRequest(`Item at index ${i}: Food "${targetFood.name}" is inactive or out of stock.`);
+            }
+
+            // Closed items cannot be added; one that is already in this request can still be edited.
+            const alreadyInRequest = existingRestItemMap.get(itemInput.cartItemId)?.foodId === targetFood.id;
+            if (!alreadyInRequest && isClosedForBranch(weightClosures.get(targetFood.id), request.branchId, pricingContext.serviceModule)) {
+                throw new BadRequest(`Item at index ${i}: weight requests for "${targetFood.name}" are closed at this branch.`);
             }
 
             const isWeighted = targetFood.sold_by === "weight";
