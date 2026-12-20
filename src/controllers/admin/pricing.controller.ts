@@ -14,7 +14,7 @@ import {
 import { eq, and, isNull, sql, inArray, or } from "drizzle-orm";
 import { activeFoodCondition, activeSubcategoryCondition } from "../../helpers/foodConditions";
 import { getFoodWeightClosures, getSubcategoryWeightClosures } from "../../helpers/weightRequestClosure.helper";
-import { isClosedForScope, mergeUnavailableBranches, type WeightRequestClosure } from "../../helpers/weightRequestClosure.rules";
+import { closedBranchesFor, isClosedForScope, type WeightRequestClosure } from "../../helpers/weightRequestClosure.rules";
 import { alias } from "drizzle-orm/mysql-core";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
@@ -338,7 +338,7 @@ export const upsertFoodWithPricing = async (req: Request, res: Response) => {
 
 /**
  * Adds the weight-request switch to the dynamic menu's foods and subcategories.
- * isWeightRequestClosed = closed for every requested branch and module; unavailableBranches says exactly where.
+ * autoAcceptWeight = ordered without weighing in every requested branch and module; autoAcceptBranches says exactly where.
  */
 const withWeightRequestState = async (
     menu: any[],
@@ -352,8 +352,8 @@ const withWeightRequestState = async (
     ]);
     const isClosed = (closure?: WeightRequestClosure) => isClosedForScope(closure, branchIds, serviceModules);
     const state = (closure?: WeightRequestClosure) => ({
-        isWeightRequestClosed: isClosed(closure),
-        unavailableBranches: (mergeUnavailableBranches([], closure) ?? [])
+        autoAcceptWeight: isClosed(closure),
+        autoAcceptBranches: closedBranchesFor(closure)
             .filter((b) => branchIds.length === 0 || branchIds.includes(b.id))
             .map((b) => ({
                 ...b,
@@ -366,7 +366,7 @@ const withWeightRequestState = async (
             ...f,
             ...state(foodClosures.get(f.id)),
             // the food's own switch is locked while its subcategory is closed
-            closedBySubcategory: f.sold_by === "weight" && isClosed(subcategoryClosures.get(f.subcategoryId)),
+            autoAcceptBySubcategory: f.sold_by === "weight" && isClosed(subcategoryClosures.get(f.subcategoryId)),
         })),
         subcategories: subcategoryList.map((s) => ({ ...s, ...state(subcategoryClosures.get(s.id)) })),
     };

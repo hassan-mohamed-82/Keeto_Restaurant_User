@@ -1565,7 +1565,7 @@ export const generateOrderInvoicePDF = async (req: Request, res: Response) => {
         basePrice: orderItems.basePrice,
         variationsPrice: orderItems.variationsPrice,
         totalPrice: orderItems.totalPrice,
-        finalWeight: orderItems.finalWeight,
+        finalWeight: sql<string | null>`COALESCE(${orderItems.finalWeight}, ${orderItems.orderedWeight})`,
         variations: orderItems.variations,
         foodName: food.name,
         foodNameAr: food.nameAr,

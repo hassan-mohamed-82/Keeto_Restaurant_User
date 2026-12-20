@@ -175,7 +175,7 @@ export const getAllSubcategories = async (req: Request, res: Response) => {
             addonsIds: parsedAddonsIds,
             addons: subAddons,
             isBranchActive: isAvailable,
-            isWeightRequestClosed: isClosedForBranch(weightClosures.get(sub.id), branchId, parseClosureModule(req.query.serviceModule)),
+            autoAcceptWeight: isClosedForBranch(weightClosures.get(sub.id), branchId, parseClosureModule(req.query.serviceModule)),
         };
     });
 
@@ -268,7 +268,7 @@ export const getSubcategoryById = async (req: Request, res: Response) => {
         addonsIds: parsedAddonsIds,
         addons: subAddons,
         isBranchActive: isAvailable,
-        isWeightRequestClosed: isClosedForBranch(weightClosure, branchId, parseClosureModule(req.query.serviceModule)),
+        autoAcceptWeight: isClosedForBranch(weightClosure, branchId, parseClosureModule(req.query.serviceModule)),
     };
 
     return SuccessResponse(res, { message: "Get subcategory by id success", data: dataWithAddons });
@@ -621,8 +621,8 @@ export const getSubcategoryBranchAvailability = async (req: Request, res: Respon
             branchNameFr: b.nameFr,
             status: branchStatus,
             isAvailable: branchStatus === "active",
-            isWeightRequestClosed: isClosedForBranch(weightClosure, b.id, parseClosureModule(req.query.serviceModule)),
-            weightRequestClosedModules: weightClosure?.closedBranches.find((c) => c.id === b.id)?.serviceModules ?? [],
+            autoAcceptWeight: isClosedForBranch(weightClosure, b.id, parseClosureModule(req.query.serviceModule)),
+            autoAcceptModules: weightClosure?.closedBranches.find((c) => c.id === b.id)?.serviceModules ?? [],
         };
     });
 
@@ -700,7 +700,7 @@ export const getActiveSubcategoriesByBranch = async (req: Request, res: Response
         message: "Active subcategories for branch fetched successfully",
         data: rows.map((r) => ({
             ...r,
-            isWeightRequestClosed: isClosedForBranch(weightClosures.get(r.id), branchId, parseClosureModule(req.query.serviceModule)),
+            autoAcceptWeight: isClosedForBranch(weightClosures.get(r.id), branchId, parseClosureModule(req.query.serviceModule)),
         })),
     });
 };

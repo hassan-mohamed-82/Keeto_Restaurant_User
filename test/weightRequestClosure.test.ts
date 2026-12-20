@@ -1,6 +1,6 @@
 // Run: npx tsx test/weightRequestClosure.test.ts
 import assert from "node:assert/strict";
-import { buildClosures, isClosedForBranch, isClosedForScope, mergeUnavailableBranches, pickClosedRows, SERVICE_MODULES, type ClosureModule, type ClosureRow } from "../src/helpers/weightRequestClosure.rules";
+import { buildClosures, isClosedForBranch, isClosedForScope, closedBranchesFor, describeUnavailableBranches, pickAutoAcceptedRows, SERVICE_MODULES, type ClosureModule, type ClosureRow } from "../src/helpers/weightRequestClosure.rules";
 
 const branch = (id: string) => ({ id, name: id, nameAr: null, nameFr: null });
 const active = new Map([["rest", ["A", "B"]]]);
@@ -29,25 +29,22 @@ c = buildClosures(foods, [...row("A", { subcategoryId: "grill" }), ...row("A", {
 assert.deepEqual(c.get("meat")!.closedBranches.map((b) => b.id), ["A", "B"]);
 assert.equal(isClosedForBranch(c.get("meat"), null), true);
 
-// One unavailableBranches list, told apart by reason
-assert.equal(mergeUnavailableBranches(null, c.get("meat")), null);
-assert.deepEqual(mergeUnavailableBranches([branch("B")], undefined)!.map((b) => [b.id, b.reason]), [["B", "unavailable"]]);
-assert.deepEqual(mergeUnavailableBranches([branch("B")], c.get("meat"))!.map((b) => [b.id, b.reason]), [["A", "weight_request_closed"], ["B", "unavailable"]]);
+// The switch never makes a food unavailable
+assert.equal(describeUnavailableBranches(null), null);
+assert.deepEqual(describeUnavailableBranches([branch("B")]), [{ ...branch("B"), reason: "unavailable", serviceModules: [...SERVICE_MODULES] }]);
 
-// Cart rows
+// Cart rows ordered directly, without weighing
 c = buildClosures(foods, [...row("A", { foodId: "meat" })], active);
-const requests = new Map<string, string | null>([["reqA", "A"], ["reqB", "B"], ["reqNull", null]]);
-const blocked = (r: object, target?: string) =>
-    pickClosedRows([{ foodId: "meat", branchId: "A", ...r }], c, requests, target).length === 1;
-assert.equal(blocked({}), true);
-assert.equal(blocked({}, "B"), false); // the requested branch wins over the stored one
-assert.equal(blocked({ branchId: "B" }, "A"), true);
-assert.equal(blocked({ offerId: "offer" }), false);
-assert.equal(blocked({ foodId: "fish" }), false);
-assert.equal(blocked({ isUnavailable: true }), false);
-assert.equal(blocked({ weightRequestId: "reqA" }), false); // already received by this branch
-assert.equal(blocked({ weightRequestId: "reqB" }, "A"), true); // accepted by another branch
-assert.equal(blocked({ weightRequestId: "reqNull" }), true);
+const auto = (r: object, target?: string, module?: string) =>
+    pickAutoAcceptedRows([{ foodId: "meat", branchId: "A", ...r }], c, target, module).length === 1;
+assert.equal(auto({}), true);
+assert.equal(auto({}, "B"), false); // the requested branch wins over the stored one
+assert.equal(auto({ branchId: "B" }, "A"), true);
+assert.equal(auto({ offerId: "offer" }), false);
+assert.equal(auto({ foodId: "fish" }), false);
+assert.equal(auto({ foodId: null }), false);
+assert.equal(auto({ weightRequestId: "req" }), false); // already inside a weight request: stays in it
+assert.equal(auto({ addedBy: "restaurant" }), false);
 
 // Closed for delivery only
 c = buildClosures(foods, [one("A", { foodId: "meat" }, "delivery"), one("A", { subcategoryId: "grill" }, "delivery")], active);
@@ -55,18 +52,15 @@ assert.equal(isClosedForBranch(c.get("meat"), "A", "delivery"), true);
 assert.equal(isClosedForBranch(c.get("meat"), "A", "takeaway"), false);
 assert.equal(isClosedForBranch(c.get("meat"), "A"), false); // no module sent: only when all modules are closed
 assert.equal(isClosedForBranch(c.get("meat"), null, "delivery"), false); // branch B is open
-assert.deepEqual(mergeUnavailableBranches([], c.get("meat"))!.map((b) => b.serviceModules), [["delivery"]]);
-assert.deepEqual(mergeUnavailableBranches([], c.get("meat"), "takeaway"), []);
+assert.deepEqual(closedBranchesFor(c.get("meat")).map((b) => b.serviceModules), [["delivery"]]);
+assert.deepEqual(closedBranchesFor(c.get("meat"), "takeaway"), []);
 assert.equal(isClosedForScope(c.get("meat"), ["A"], ["delivery"]), true);
 assert.equal(isClosedForScope(c.get("meat"), ["A", "B"], ["delivery"]), false);
 assert.equal(isClosedForScope(c.get("meat"), ["A"], ["delivery", "takeaway"]), false);
 assert.equal(isClosedForScope(undefined, [], []), false);
-const blockedFor = (r: object, module?: string) =>
-    pickClosedRows([{ foodId: "meat", branchId: "A", ...r }], c, requests, "A", module).length === 1;
-assert.equal(blockedFor({ serviceModule: "delivery" }), true);
-assert.equal(blockedFor({ serviceModule: "takeaway" }), false);
-assert.equal(blockedFor({ serviceModule: "delivery" }, "takeaway"), false); // the requested module wins
-assert.equal(blockedFor({ serviceModule: "delivery", weightRequestId: "reqA" }, "delivery"), false); // in flight
-assert.equal(blockedFor({ serviceModule: "takeaway", weightRequestId: "reqA" }, "delivery"), true); // weighed for takeaway, not delivery
+assert.equal(auto({ serviceModule: "delivery" }), true);
+assert.equal(auto({ serviceModule: "takeaway" }), false);
+assert.equal(auto({ serviceModule: "delivery" }, "A", "takeaway"), false); // the requested module wins
+assert.equal(auto({}), false); // no module known: only when all modules are closed
 
 console.log("✓ weight request closure rules passed");

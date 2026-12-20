@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
-import { branches, branchWeightRequestClosures, food, subcategories } from "../../models/schema";
+import { branches, branchAutoAcceptWeights, food, subcategories } from "../../models/schema";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
 import { SuccessResponse } from "../../utils/response";
@@ -11,7 +11,7 @@ import { parseBooleanInput } from "../../helpers/weightPricing.helper";
 import { getFoodWeightClosures, getSubcategoryWeightClosures } from "../../helpers/weightRequestClosure.helper";
 import {
     isClosedForBranch,
-    mergeUnavailableBranches,
+    closedBranchesFor,
     parseClosureModule,
     SERVICE_MODULES,
     type ClosureModule,
@@ -40,12 +40,13 @@ const resolveTargetBranchIds = async (req: Request, restaurantId: string) => {
     return { branchId: branchId ?? null, branchIds: rows.map((b) => b.id) };
 };
 
-/** Body { isWeightRequestClosed } sets the switch; without it the current state is flipped. */
+/** Body { autoAcceptWeight } sets the switch; without it the current state is flipped. */
 const readRequestedState = (req: Request): boolean | undefined => {
-    const raw = req.body?.isWeightRequestClosed;
+    // isWeightRequestClosed = the old name of the key
+    const raw = req.body?.autoAcceptWeight ?? req.body?.isWeightRequestClosed;
     if (raw === undefined) return undefined;
     const parsed = parseBooleanInput(raw);
-    if (parsed === undefined) throw new BadRequest("isWeightRequestClosed must be true or false");
+    if (parsed === undefined) throw new BadRequest("autoAcceptWeight must be true or false");
     return parsed;
 };
 
@@ -65,34 +66,34 @@ const applySwitch = async (
     requested: boolean | undefined
 ): Promise<boolean> => {
     const isTarget = "foodId" in target
-        ? eq(branchWeightRequestClosures.foodId, target.foodId)
-        : eq(branchWeightRequestClosures.subcategoryId, target.subcategoryId);
+        ? eq(branchAutoAcceptWeights.foodId, target.foodId)
+        : eq(branchAutoAcceptWeights.subcategoryId, target.subcategoryId);
     const modules = serviceModule ? [serviceModule] : [...SERVICE_MODULES];
     const wanted = branchIds.flatMap((branchId) => modules.map((m) => ({ branchId, serviceModule: m })));
     const condition = and(
         isTarget,
-        inArray(branchWeightRequestClosures.branchId, branchIds),
-        inArray(branchWeightRequestClosures.serviceModule, modules)
+        inArray(branchAutoAcceptWeights.branchId, branchIds),
+        inArray(branchAutoAcceptWeights.serviceModule, modules)
     );
 
     return db.transaction(async (tx) => {
         const existing = await tx
             .select({
-                branchId: branchWeightRequestClosures.branchId,
-                serviceModule: branchWeightRequestClosures.serviceModule,
+                branchId: branchAutoAcceptWeights.branchId,
+                serviceModule: branchAutoAcceptWeights.serviceModule,
             })
-            .from(branchWeightRequestClosures)
+            .from(branchAutoAcceptWeights)
             .where(condition);
         const closedKeys = new Set(existing.map((r) => `${r.branchId}:${r.serviceModule}`));
         const missing = wanted.filter((w) => !closedKeys.has(`${w.branchId}:${w.serviceModule}`));
         const next = requested ?? missing.length > 0;
 
         if (!next) {
-            await tx.delete(branchWeightRequestClosures).where(condition);
+            await tx.delete(branchAutoAcceptWeights).where(condition);
         } else if (missing.length > 0) {
             // ignore(): two staff members closing at the same moment must not fail
             await tx
-                .insert(branchWeightRequestClosures)
+                .insert(branchAutoAcceptWeights)
                 .ignore()
                 .values(missing.map((w) => ({ id: uuidv4(), ...w, ...target })));
         }
@@ -119,19 +120,21 @@ export const toggleFoodWeightRequest = async (req: Request, res: Response) => {
 
     // A closed subcategory closes all its foods, so a single food cannot be switched on inside it.
     const subClosure = (await getSubcategoryWeightClosures([item.subcategoryId])).get(item.subcategoryId ?? "");
-    const closedBySubcategory = subClosure?.closedBranches.filter(
+    const autoAcceptBySubcategory = subClosure?.closedBranches.filter(
         (b) => branchIds.includes(b.id) && (!serviceModule || b.serviceModules.includes(serviceModule))
     ) ?? [];
-    if (closedBySubcategory.length > 0 && requested !== true) {
-        throw new BadRequest("Weight requests are closed for this food's subcategory. Open the subcategory first.", {
-            closedBranches: closedBySubcategory,
+    if (autoAcceptBySubcategory.length > 0 && requested !== true) {
+        throw new BadRequest("Auto accept is on for this food's subcategory. Turn it off for the subcategory first.", {
+            autoAcceptBranches: autoAcceptBySubcategory,
         });
     }
 
-    const isWeightRequestClosed = await applySwitch({ foodId: id }, branchIds, serviceModule, requested);
+    const autoAcceptWeight = await applySwitch({ foodId: id }, branchIds, serviceModule, requested);
     return SuccessResponse(res, {
-        message: `Weight requests ${isWeightRequestClosed ? "closed" : "opened"} for this food`,
-        data: { foodId: id, branchId, branchIds, serviceModule: serviceModule ?? "all", isWeightRequestClosed },
+        message: autoAcceptWeight
+            ? "Auto accept is on: this food is now ordered directly without weighing"
+            : "Auto accept is off: this food needs a weight request",
+        data: { foodId: id, branchId, branchIds, serviceModule: serviceModule ?? "all", autoAcceptWeight },
     });
 };
 
@@ -151,10 +154,12 @@ export const toggleSubcategoryWeightRequest = async (req: Request, res: Response
         .limit(1);
     if (!sub) throw new NotFound("Subcategory not found or does not belong to your restaurant");
 
-    const isWeightRequestClosed = await applySwitch({ subcategoryId: id }, branchIds, serviceModule, requested);
+    const autoAcceptWeight = await applySwitch({ subcategoryId: id }, branchIds, serviceModule, requested);
     return SuccessResponse(res, {
-        message: `Weight requests ${isWeightRequestClosed ? "closed" : "opened"} for this subcategory`,
-        data: { subcategoryId: id, branchId, branchIds, serviceModule: serviceModule ?? "all", isWeightRequestClosed },
+        message: autoAcceptWeight
+            ? "Auto accept is on: foods of this subcategory are now ordered directly without weighing"
+            : "Auto accept is off: foods of this subcategory need a weight request",
+        data: { subcategoryId: id, branchId, branchIds, serviceModule: serviceModule ?? "all", autoAcceptWeight },
     });
 };
 
@@ -203,15 +208,15 @@ export const getWeightRequestClosures = async (req: Request, res: Response) => {
             serviceModule: serviceModule ?? "all",
             subcategories: subs.map((s) => ({
                 ...s,
-                isWeightRequestClosed: isClosedForBranch(subClosures.get(s.id), branchId, serviceModule),
-                unavailableBranches: mergeUnavailableBranches([], subClosures.get(s.id), serviceModule),
+                autoAcceptWeight: isClosedForBranch(subClosures.get(s.id), branchId, serviceModule),
+                autoAcceptBranches: closedBranchesFor(subClosures.get(s.id), serviceModule),
             })),
             foods: foods.map((f) => ({
                 ...f,
-                isWeightRequestClosed: isClosedForBranch(foodClosures.get(f.id), branchId, serviceModule),
+                autoAcceptWeight: isClosedForBranch(foodClosures.get(f.id), branchId, serviceModule),
                 // the food's own switch is locked while its subcategory is closed
-                closedBySubcategory: isClosedForBranch(subClosures.get(f.subcategoryId ?? ""), branchId, serviceModule),
-                unavailableBranches: mergeUnavailableBranches([], foodClosures.get(f.id), serviceModule),
+                autoAcceptBySubcategory: isClosedForBranch(subClosures.get(f.subcategoryId ?? ""), branchId, serviceModule),
+                autoAcceptBranches: closedBranchesFor(foodClosures.get(f.id), serviceModule),
             })),
         },
     });

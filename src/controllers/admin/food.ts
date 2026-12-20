@@ -355,7 +355,7 @@ export const getAllFoods = async (req: Request, res: Response) => {
             discount_type: f.discount_type, discount_value: f.discount_value, Maximum_Purchase: f.Maximum_Purchase,
             points: f.points ?? 0, hiddenprice: f.hiddenprice,
             sold_by: f.sold_by, weight_unit: f.weight_unit, allow_custom_weight: f.allow_custom_weight,
-            isWeightRequestClosed: isClosedForBranch(weightClosures.get(f.id), branchId, serviceModule),
+            autoAcceptWeight: isClosedForBranch(weightClosures.get(f.id), branchId, serviceModule),
             stock_type: f.stock_type, createdAt: f.createdAt, updatedAt: f.updatedAt,
             isDeleted: f.isDeleted, deletedAt: f.deletedAt,
             variations: foodVars, restaurant: f.restaurant,
@@ -438,7 +438,7 @@ export const getFoodById = async (req: Request, res: Response) => {
         message: "Get food by id success",
         data: {
             ...foodItem[0],
-            isWeightRequestClosed: isClosedForBranch(weightClosure, branchId, parseClosureModule(req.query.serviceModule)),
+            autoAcceptWeight: isClosedForBranch(weightClosure, branchId, parseClosureModule(req.query.serviceModule)),
             branches: branchPrices, // 🔥 إرجاع أسعار الفروع للأدمن
             addonsId: cleanAddonsArray,
             addonsDetails: addonsDetails,
@@ -1849,7 +1849,7 @@ export const getActiveInStockFoods = async (req: Request | any, res: Response) =
             sold_by: f.sold_by || "unit",
             weight_unit: f.weight_unit || null,
             allow_custom_weight: f.allow_custom_weight ?? false,
-            isWeightRequestClosed: isClosedForBranch(weightClosures.get(f.id), branchId, serviceModule),
+            autoAcceptWeight: isClosedForBranch(weightClosures.get(f.id), branchId, serviceModule),
             category: {
                 id: f.categoryid,
                 name: f.category_name,
