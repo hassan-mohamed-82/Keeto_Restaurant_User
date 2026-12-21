@@ -132,6 +132,12 @@ export const restaurantSettings = mysqlTable("restaurant_settings", {
   weightRestaurantTimeoutMin: int("weight_restaurant_timeout_min").notNull().default(30),
   /** Minutes the customer has to approve/cancel after weighing before auto-cancel (5–60). */
   weightCustomerTimeoutMin: int("weight_customer_timeout_min").notNull().default(40),
+
+  // ==========================================
+  // Marketing
+  // ==========================================
+  /** Meta (Facebook) Pixel ID loaded by the restaurant's website; null = no pixel. Public, not a secret. */
+  metaPixelId: varchar("meta_pixel_id", { length: 20 }),
 });
 
 // 2. جدول مواعيد العمل (يدعم الفترات المتعددة)

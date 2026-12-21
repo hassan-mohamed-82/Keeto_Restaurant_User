@@ -41,6 +41,11 @@ export const updateSettingsSchema = z.object({
         autoDeliverEnabled: z.boolean().optional(),
         isTemporarilyClosed: z.boolean().optional(),
         orderNowSetting: orderNowSettingSchema,
+        // Meta Pixel ID: digits only; null or "" removes the pixel
+        metaPixelId: z.preprocess(
+            (v) => (typeof v === "string" ? v.trim() : v) || null,
+            z.string().regex(/^\d{10,20}$/, "metaPixelId must be the Pixel ID number from Meta Events Manager (10 to 20 digits)").nullable()
+        ).optional(),
     }).passthrough().optional(),
     schedules: z.array(z.any()).optional(),
 }).superRefine((data, ctx) => {

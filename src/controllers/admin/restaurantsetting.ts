@@ -95,6 +95,9 @@ export const updateSettings = async (req: Request, res: Response): Promise<void>
         // ✅ autoDeliverEnabled — turn the auto-deliver cron on/off for this restaurant
         if (settings.autoDeliverEnabled !== undefined) settingsData.autoDeliverEnabled = Boolean(settings.autoDeliverEnabled);
 
+        // Meta Pixel ID (validated as digits only; null removes it)
+        if (settings.metaPixelId !== undefined) settingsData.metaPixelId = settings.metaPixelId;
+
         // ✅ enableOnlinePayment
         if (settings.enableOnlinePayment !== undefined) settingsData.enableOnlinePayment = Boolean(settings.enableOnlinePayment);
 
