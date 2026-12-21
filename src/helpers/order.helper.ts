@@ -3,7 +3,7 @@ import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { db } from "../models/connection";
-import { orders, restaurantSettings, restaurantSchedules, paymentMethods, coupons, orderItems, food, users, selectReasons } from "../models/schema";
+import { orders, restaurantSettings, restaurantSchedules, paymentMethods, coupons, orderItems, food, users, selectReasons, userPointsTransactions } from "../models/schema";
 import { eq, gte, lte, sql, or, and, isNull, isNotNull, gt, like, inArray } from "drizzle-orm";
 import { BadRequest } from "../Errors/BadRequest";
 import { ForbiddenError } from "../Errors/forbiddenError";
@@ -786,4 +786,75 @@ export const buildOrderStatusConditions = (
     }
 
     return conditions;
+};
+
+// ==========================================
+// Helper: تكلفة طلبات استبدال النقاط (للـ summary)
+// ==========================================
+/** A points-redemption order (same rule as the isPointsRedeemed filter). */
+export const isRedeemPointsOrder = (o: { isPointsRedeemed?: boolean | null; redeemCode?: string | null }) =>
+    Boolean(o.isPointsRedeemed) || Boolean(o.redeemCode && o.redeemCode.trim() !== "");
+
+/**
+ * Totals of the points-redemption orders in a list. They are stored with total 0, so their cost is
+ * the menu price of the free items (food.price × quantity); redeemPointsUsed = points the customers spent.
+ */
+export const getRedeemPointsSummary = async (
+    rows: { id: string; isPointsRedeemed?: boolean | null; redeemCode?: string | null }[]
+) => {
+    const ids = rows.filter(isRedeemPointsOrder).map((o) => o.id);
+    let cost = 0;
+    let points = 0;
+    for (let i = 0; i < ids.length; i += 1000) {
+        const chunk = ids.slice(i, i + 1000);
+        const [items] = await db
+            .select({ total: sql<string>`COALESCE(SUM(${food.price} * ${orderItems.quantity}), 0)` })
+            .from(orderItems)
+            .innerJoin(food, eq(orderItems.foodId, food.id))
+            .where(inArray(orderItems.orderId, chunk));
+        const [spent] = await db
+            .select({ total: sql<string>`COALESCE(SUM(ABS(${userPointsTransactions.points})), 0)` })
+            .from(userPointsTransactions)
+            .where(and(inArray(userPointsTransactions.orderId, chunk), eq(userPointsTransactions.type, "redeem")));
+        cost += Number(items?.total ?? 0);
+        points += Number(spent?.total ?? 0);
+    }
+    return {
+        redeemPointsOrders: ids.length,
+        redeemPointsCost: cost.toFixed(2),
+        redeemPointsUsed: points,
+    };
+};
+
+// ==========================================
+// Helper: قراءة تاريخ فلتر (startDate / endDate) بتوقيت القاهرة
+// ==========================================
+/**
+ * Parses a filter date the way the orders filter does:
+ *   "2026-12-01"                 → start / end of that day in Cairo (or that day at `time` = "HH:mm[:ss]")
+ *   "2026-12-01T13:55[:ss]"      → that moment in Cairo (no offset sent)
+ *   "2026-12-01T11:55:00Z" / "+02:00" → that exact moment
+ * Throws BadRequest for anything else, instead of silently ignoring the filter.
+ */
+export const parseFilterDate = (raw: string, edge: "start" | "end", time?: string, field = edge === "start" ? "startDate" : "endDate"): Date => {
+    const value = String(raw).trim().replace(" ", "T");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        if (time && /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(time).trim())) {
+            const [h, m, s = edge === "start" ? "00" : "59"] = String(time).trim().split(":");
+            const d = dayjs.tz(`${value}T${h.padStart(2, "0")}:${m}:${s}`, TIMEZONE);
+            return (edge === "end" ? d.millisecond(999) : d).toDate();
+        }
+        const day = dayjs.tz(value, TIMEZONE);
+        return (edge === "start" ? day.startOf("day") : day.endOf("day")).toDate();
+    }
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(value)) {
+        const d = dayjs.tz(value, TIMEZONE);
+        // "13:55" without seconds → the whole minute is included at the end
+        return (edge === "end" && value.length === 16 ? d.second(59).millisecond(999) : d).toDate();
+    }
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(value)) {
+        const d = dayjs(value);
+        if (d.isValid()) return d.toDate();
+    }
+    throw new BadRequest(`${field} format is invalid. Use YYYY-MM-DD or YYYY-MM-DDTHH:mm`);
 };

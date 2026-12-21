@@ -6,7 +6,7 @@ import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors";
 import { handleImageUpdate } from "../../utils/handleImages";
-import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
+import { excludeUnpaidVisaOrders, parseFilterDate } from "../../helpers/order.helper";
 
 // =======================================================
 // 1. Get Restaurant Users (Supports ?status=active/blocked, filters, search & pagination)
@@ -72,22 +72,12 @@ export const getRestaurantUsers = async (req: Request, res: Response) => {
     //   endDate=2024-01-31    (defaults time to 23:59:59 if endTime not provided)
     //   startTime=08:00       (HH:mm – combined with startDate)
     //   endTime=22:30         (HH:mm – combined with endDate)
-    if (startDate) {
-        const [sh = "00", sm = "00", ss = "00"] = ((startTime as string) || "00:00:00").split(":");
-        const start = new Date(`${startDate as string}T${sh.padStart(2,"0")}:${sm.padStart(2,"0")}:${ss.padStart(2,"0")}`);
-        if (!isNaN(start.getTime())) {
-            conditions.push(gte(restaurant_users.createdAt, start));
-        }
-    }
-    if (endDate) {
-        const [eh = "23", em = "59", es = "59"] = ((endTime as string) || "23:59:59").split(":");
-        const end = new Date(`${endDate as string}T${eh.padStart(2,"0")}:${em.padStart(2,"0")}:${es.padStart(2,"0")}`);
-        if (!isNaN(end.getTime())) {
-            // include the full final second
-            end.setMilliseconds(999);
-            conditions.push(lte(restaurant_users.createdAt, end));
-        }
-    }
+    //   startDate=2024-01-01T08:00 (date + time together, Cairo time) also works
+    const start = startDate ? parseFilterDate(startDate as string, "start", startTime as string | undefined) : null;
+    const end = endDate ? parseFilterDate(endDate as string, "end", endTime as string | undefined) : null;
+    if (start && end && start > end) throw new BadRequest("startDate cannot be after endDate");
+    if (start) conditions.push(gte(restaurant_users.createdAt, start));
+    if (end) conditions.push(lte(restaurant_users.createdAt, end));
 
     // 4. Order Conditions for totalSpendings calculation
     const orderConditions = [

@@ -56,6 +56,7 @@ import {
     buildOrderUserAndTypeConditions,
     buildOrderCancellationConditions,
     buildOrderStatusConditions,
+    getRedeemPointsSummary,
 } from "../../helpers/order.helper";
 import { handleCancelledOrder, settleDeliveredOrder } from "../../services/restaurantWalletService";
 import { dispatchOrder, releaseCourierForOrder } from "../../services/shipping/dispatchEngine";
@@ -374,6 +375,7 @@ export const getRestaurantOrders = async (req: Request, res: Response) => {
         totalDiscount: totalDiscount.toFixed(2),
         totalAmount: totalAmountBeforeDiscount.toFixed(2),
         totalAmountAfterDiscount: totalAmountAfterDiscount.toFixed(2),
+        ...(await getRedeemPointsSummary(rawRestaurantOrders)),
     };
 
     return SuccessResponse(res, { message: "Get orders success", summary, data: restaurantOrders });
@@ -661,6 +663,7 @@ export const getOrdersByStatus = async (
         totalDiscount: totalDiscountByStatus.toFixed(2),
         totalAmount: totalAmountBeforeDiscountByStatus.toFixed(2),
         totalAmountAfterDiscount: totalAmountAfterDiscountByStatus.toFixed(2),
+        ...(await getRedeemPointsSummary(rawResult)),
     };
 
     return SuccessResponse(res, { message: `Get ${status} orders success`, summary, data: result });
