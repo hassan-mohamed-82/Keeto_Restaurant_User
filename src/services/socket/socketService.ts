@@ -353,6 +353,11 @@ export const initSocket = (httpServer: HttpServer): Server => {
             for (const room of getRestaurantAdminRooms(user)) socket.join(room);
         }
 
+        // POS cashier room: only this cashier's own devices
+        if (user.type === "cashier") {
+            socket.join(`cashier:${user.id}`);
+        }
+
         // Shipping company room: ONLY shipping_company users join (Phase 7.2)
         if (user.role === "shipping_company" && user.shippingCompanyId) {
             socket.join(`shipping_company:${user.shippingCompanyId}`);
@@ -420,6 +425,12 @@ export const notifyDeliveryMan = (deliveryManId: string, event: string, data: an
 export const notifyShippingCompany = (companyId: string, event: string, data: any) => {
     if (io) {
         io.to(`shipping_company:${companyId}`).emit(event, data);
+    }
+};
+
+export const notifyCashier = (cashierManId: string, event: string, data: any) => {
+    if (io) {
+        io.to(`cashier:${cashierManId}`).emit(event, data);
     }
 };
 

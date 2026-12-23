@@ -2,7 +2,7 @@ import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { orders } from "../models/schema";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -30,23 +30,29 @@ export async function getNextDailyOrderNumber(
     tx: any,
     restaurantId: string,
     settings: any,
-    now: Date
+    now: Date,
+    // POS orders have their own numbers: 1, 2, 3... next to the online ones
+    type: "online" | "pos" = "online"
 ): Promise<number> {
     const shiftStart = getDailyOrderResetStart(settings?.resetDailyOrderNumberTime, now);
-    const shiftKey = shiftStart.toISOString();
+    const shiftKey = type === "pos" ? `pos:${shiftStart.toISOString()}` : shiftStart.toISOString();
 
     // seed: أعلى رقم موجود في الشيفت (بيتستخدم بس لو ده أول طلب في الشيفت)
     // من غير .for("update"): الـ lock الفعلي بيحصل على صف الـ counter تحت
     const [row] = await tx
         .select({ maxNum: sql<number>`COALESCE(MAX(${orders.dailyOrderNumber}), 0)` })
         .from(orders)
-        .where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, shiftStart)));
+        .where(and(
+            eq(orders.restaurantId, restaurantId),
+            gte(orders.createdAt, shiftStart),
+            type === "pos" ? eq(orders.orderSource, "pos") : ne(orders.orderSource, "pos")
+        ));
     const seed = Number(row?.maxNum || 0) + 1;
 
     // لو الصف مش موجود: يتعمل بقيمة seed. لو موجود: +1
     await tx.execute(sql`
-        INSERT INTO daily_order_counters (restaurant_id, shift_key, last_number)
-        VALUES (${restaurantId}, ${shiftKey}, ${seed})
+        INSERT INTO daily_order_counters (restaurant_id, shift_key, last_number, type)
+        VALUES (${restaurantId}, ${shiftKey}, ${seed}, ${type})
         ON DUPLICATE KEY UPDATE last_number = last_number + 1
     `);
 

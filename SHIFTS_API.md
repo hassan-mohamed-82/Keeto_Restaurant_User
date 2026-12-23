@@ -17,7 +17,7 @@
 ```
 /api/restaurant/shifts
 ```
-*(متاح أيضاً عبر `/api/restaurant/pos/shifts`)*
+*(للأدمن فقط. وردية الكاشير على الـ POS: `/api/pos/shifts/start` و `/continue` و `/close`)*
 
 ### الهيدرز العامة (Headers):
 ```http

@@ -5,6 +5,7 @@ import {
     timestamp,
     boolean,
     json,
+    text,
     uniqueIndex,
     type AnyMySqlColumn,
 } from "drizzle-orm/mysql-core";
@@ -29,6 +30,8 @@ export const cashierMen = mysqlTable(
         name: varchar("name", { length: 255 }),
         userName: varchar("user_name", { length: 255 }).notNull(),
         phone: varchar("phone", { length: 50 }).notNull(),
+        email: varchar("email", { length: 255 }),
+        fcmToken: text("fcm_token"),
         password: varchar("password", { length: 255 }).notNull(),
         image: varchar("image", { length: 500 }),
         roles: json("roles").$type<string[]>().default([]).notNull(),
@@ -38,6 +41,11 @@ export const cashierMen = mysqlTable(
         updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
     },
     (table) => ({
+        // POS login takes one identifier (phone, user name or email) and has no restaurant field
+        phoneIdx: uniqueIndex("uk_cashier_men_phone").on(table.phone),
+        emailIdx: uniqueIndex("uk_cashier_men_email").on(table.email),
+        userNameIdx: uniqueIndex("uk_cashier_men_user_name").on(table.userName),
+        restaurantEmailIdx: uniqueIndex("uk_cashier_men_restaurant_email").on(table.restaurantId, table.email),
         restaurantUserNameIdx: uniqueIndex("uk_cashier_men_restaurant_user_name").on(
             table.restaurantId,
             table.userName

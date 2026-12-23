@@ -20,6 +20,9 @@ export const SOCKET_EVENTS = {
     ORDER_PICKED_UP: "order:picked_up",
     ORDER_DELIVERED: "order:delivered",
 
+    // POS cashier: the shift time ended, continue or close
+    SHIFT_ENDED: "shift.ended",
+
     // System notifications
     NOTIFICATION: "notification",
 } as const;

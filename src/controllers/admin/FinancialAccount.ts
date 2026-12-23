@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { FinancialAccounts, branches, cashiers, restaurants } from "../../models/schema";
+import { FinancialAccounts, branches, cashierFinancialAccounts, cashiers, restaurants } from "../../models/schema";
 import { db } from "../../models/connection";
 import { eq, and } from "drizzle-orm"; // تم إضافة and هنا
 import { NotFound } from "../../Errors";
@@ -105,7 +105,14 @@ export const updateFinancialAccount = async (req: Request, res: Response) => {
                 reason: "ACCOUNT_IN_USE",
             });
         }
-        if (branchId !== existing.branchId && (pos || await hasMovements(tx, { accountId: id }))) {
+        const [linked] = await tx.select({ id: cashierFinancialAccounts.cashierId }).from(cashierFinancialAccounts)
+            .where(eq(cashierFinancialAccounts.financialAccountId, id)).limit(1);
+        if (linked && (type === "cash" || type === null)) {
+            throw new ConflictError("This account is linked to a POS, so its type must be card, wallet or bank", {
+                reason: "ACCOUNT_IN_USE",
+            });
+        }
+        if (branchId !== existing.branchId && (pos || linked || await hasMovements(tx, { accountId: id }))) {
             throw new ConflictError("This account is linked to a POS or has movements, so its branch can't change", {
                 reason: "ACCOUNT_IN_USE",
             });

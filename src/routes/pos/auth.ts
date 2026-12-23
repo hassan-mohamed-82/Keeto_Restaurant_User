@@ -1,7 +1,14 @@
 import { Router } from "express";
-import { login_cashier } from "../../controllers/pos/auth";
-const router = Router()
+import { getCashierProfile, login_cashier, logoutCashier } from "../../controllers/pos/auth";
+import { catchAsync } from "../../utils/catchAsync";
+import { validate } from "../../middlewares/validation";
+import { cashierOnly } from "../../middlewares/cashierAuth";
+import { cashierLoginSchema } from "../../validation/pos/auth";
 
-router.post("/login", login_cashier)
+const router = Router();
 
-export default router
+router.post("/login", validate(cashierLoginSchema), catchAsync(login_cashier));
+router.get("/profile", cashierOnly, catchAsync(getCashierProfile));
+router.post("/logout", cashierOnly, catchAsync(logoutCashier));
+
+export default router;

@@ -1,0 +1,4263 @@
+{
+  "info": {
+    "_postman_id": "6d0f0c52-6f4b-4c0b-9d53-2a4c8b7f1e10",
+    "name": "Keeto POS Management",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Two folders:\n\n- **Admin**: sets up the POS. Uses the admin token.\n- **POS**: what the cashier does. Uses the cashier token.\n\n## First run\n1. Set the variables baseUrl, adminEmail and adminPassword.\n2. Admin: Login, Get my branches, Create card account, Create POS, Create cashier, Create shift.\n3. POS: Login, Load the POS, Start shift, then sessions.\n\nTokens and ids are saved in the collection variables automatically. Run the requests one by one: running a whole folder also runs its Delete and Toggle requests.\n\nThe POS menu, cart, orders and payments are not in the backend yet, so they are not here."
+  },
+  "item": [
+    {
+      "name": "Admin",
+      "description": "Base path /api/restaurant, plus /api/pos for notes, note items and food offers.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{adminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "1. Auth",
+          "item": [
+            {
+              "name": "Login",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"adminToken\", data?.token);",
+                      "    save(\"adminRefreshToken\", data?.refreshToken);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\",\n  \"deviceType\": \"web\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "Saves adminToken. Every request in the Admin folder uses it."
+              },
+              "response": []
+            },
+            {
+              "name": "Refresh token",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"adminToken\", data?.token);",
+                      "    save(\"adminRefreshToken\", data?.refreshToken);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"refreshToken\": \"{{adminRefreshToken}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/auth/refresh",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "auth",
+                    "refresh"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Logout",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"refreshToken\": \"{{adminRefreshToken}}\",\n  \"deviceType\": \"web\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/auth/logout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "auth",
+                    "logout"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "2. Branches (pick one)",
+          "item": [
+            {
+              "name": "Get my branches",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"branchId\", (data?.data || data?.branches || data)?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "branches"
+                  ]
+                },
+                "description": "Saves the first branch as branchId. Change the variable to work on another branch."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "3. Financial Accounts",
+          "item": [
+            {
+              "name": "Create card account",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cardAccountId\", data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Visa machine\",\n  \"branchId\": \"{{branchId}}\",\n  \"type\": \"card\",\n  \"balance\": \"0\",\n  \"in_POS\": true,\n  \"isActive\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount"
+                  ]
+                },
+                "description": "type: cash | card | wallet | bank. Link it to a POS with financialAccountIds."
+              },
+              "response": []
+            },
+            {
+              "name": "Create branch safe",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"safeAccountId\", data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Branch safe\",\n  \"branchId\": \"{{branchId}}\",\n  \"type\": \"cash\",\n  \"balance\": \"0\",\n  \"in_POS\": false,\n  \"isActive\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all accounts",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get branches for select",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/select",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "select"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get account by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/{{cardAccountId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "{{cardAccountId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update account",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Visa machine 1\",\n  \"branchId\": \"{{branchId}}\",\n  \"type\": \"card\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/{{cardAccountId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "{{cardAccountId}}"
+                  ]
+                },
+                "description": "The balance can't be changed here. Use Adjust balance."
+              },
+              "response": []
+            },
+            {
+              "name": "Change account status",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"isActive\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/status/{{cardAccountId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "status",
+                    "{{cardAccountId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Transfer between accounts",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"fromAccountId\": \"{{cashAccountId}}\",\n  \"toAccountId\": \"{{safeAccountId}}\",\n  \"amount\": \"100.00\",\n  \"note\": \"Handover to the safe\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/transfer",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "transfer"
+                  ]
+                },
+                "description": "Needs a POS first (folder 4) with enough cash."
+              },
+              "response": []
+            },
+            {
+              "name": "Adjust balance after a count",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"countedBalance\": \"395.00\",\n  \"reason\": \"Counted the drawer\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/{{cashAccountId}}/adjust",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "{{cashAccountId}}",
+                    "adjust"
+                  ]
+                },
+                "description": "The difference is saved as a movement."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all movements",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/transactions",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "transactions"
+                  ],
+                  "query": [
+                    {
+                      "key": "startDate",
+                      "value": "2026-12-01",
+                      "disabled": true
+                    },
+                    {
+                      "key": "endDate",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "cashierId",
+                      "value": "{{cashPointId}}",
+                      "description": "POS id",
+                      "disabled": true
+                    },
+                    {
+                      "key": "financialAccountId",
+                      "value": "{{cashAccountId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "type",
+                      "value": "adjustment",
+                      "disabled": true
+                    },
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete account",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/FinancialAccount/{{cardAccountId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "FinancialAccount",
+                    "{{cardAccountId}}"
+                  ]
+                },
+                "description": "Refused while a POS uses it. Remove it from the POS first (Update POS)."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "4. POS (cash points)",
+          "item": [
+            {
+              "name": "Create POS",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cashPointId\", data?.data?.id);",
+                      "    save(\"cashAccountId\", data?.data?.cashAccountId || data?.data?.financialAccountId);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Front counter\",\n  \"ar_name\": \"كاشير المدخل\",\n  \"branchid\": \"{{branchId}}\",\n  \"status\": \"active\",\n  \"cashier_active\": true,\n  \"cash\": 500,\n  \"financialAccountIds\": [\n    \"{{cardAccountId}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers"
+                  ]
+                },
+                "description": "cash is the opening cash. The cash account is created automatically. financialAccountIds: card, wallet and bank accounts of the same branch."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all POS",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get active POS",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers/active",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers",
+                    "active"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get POS by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers/{{cashPointId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers",
+                    "{{cashPointId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update POS",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Front counter 1\",\n  \"financialAccountIds\": [\n    \"{{cardAccountId}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers/{{cashPointId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers",
+                    "{{cashPointId}}"
+                  ]
+                },
+                "description": "financialAccountIds replaces the whole list. cash can't be changed here."
+              },
+              "response": []
+            },
+            {
+              "name": "Turn cash on or off",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"enabled\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers/{{cashPointId}}/cash-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers",
+                    "{{cashPointId}}",
+                    "cash-status"
+                  ]
+                },
+                "description": "Can't be turned off while a session is open on this POS."
+              },
+              "response": []
+            },
+            {
+              "name": "Give an old POS its own cash account",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"openingBalance\": \"0\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers/{{cashPointId}}/cash-account",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers",
+                    "{{cashPointId}}",
+                    "cash-account"
+                  ]
+                },
+                "description": "Only for an old POS that shares its cash account with another POS. Otherwise it is refused."
+              },
+              "response": []
+            },
+            {
+              "name": "Delete POS",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashiers/{{cashPointId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashiers",
+                    "{{cashPointId}}"
+                  ]
+                },
+                "description": "Refused once the POS has cash movements. Deactivate it instead."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "5. Cashier Men",
+          "item": [
+            {
+              "name": "Create cashier",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// A new phone each time, so it never clashes with an existing cashier",
+                      "pm.collectionVariables.set(\"cashierIdentifier\", \"010\" + Math.floor(10000000 + Math.random() * 89999999));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cashierManId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"أحمد إبراهيم\",\n  \"phone\": \"{{cashierIdentifier}}\",\n  \"password\": \"{{cashierPassword}}\",\n  \"branch_id\": \"{{branchId}}\",\n  \"roles\": [\n    \"pos.drawer.cash_movement\"\n  ],\n  \"report_perimission\": [\n    \"financial\"\n  ],\n  \"status\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashier-men",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashier-men"
+                  ]
+                },
+                "description": "user_name is generated when not sent. phone, user_name and email are unique across all restaurants. Saves the phone as cashierIdentifier, so POS login works right after."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all cashiers",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashier-men",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashier-men"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "true",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branch_id",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get branches and permissions",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashier-men/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashier-men",
+                    "branches"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get cashier by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashier-men/{{cashierManId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashier-men",
+                    "{{cashierManId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update cashier",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"أحمد إبراهيم المعدل\",\n  \"roles\": [\n    \"pos.drawer.cash_movement\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashier-men/{{cashierManId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashier-men",
+                    "{{cashierManId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle cashier status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashier-men/{{cashierManId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashier-men",
+                    "{{cashierManId}}",
+                    "toggle-status"
+                  ]
+                },
+                "description": "Each call switches it. An inactive cashier can't log in."
+              },
+              "response": []
+            },
+            {
+              "name": "Delete cashier",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/cashier-men/{{cashierManId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "cashier-men",
+                    "{{cashierManId}}"
+                  ]
+                },
+                "description": "Refused once the cashier has worked a shift. Deactivate the cashier instead."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "6. Shifts",
+          "item": [
+            {
+              "name": "Create shift",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"shiftId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"All day\",\n  \"nameAr\": \"طول اليوم\",\n  \"branchId\": \"{{branchId}}\",\n  \"startTime\": \"00:00\",\n  \"endTime\": \"23:59\",\n  \"maxStartTime\": 30,\n  \"status\": \"active\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts"
+                  ]
+                },
+                "description": "maxStartTime: how many minutes before startTime a cashier can start the shift (0 to 720). This example runs all day so POS requests can be tried at any time."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all shifts",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "active",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get shifts of a branch",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts/branch/{{branchId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts",
+                    "branch",
+                    "{{branchId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get branches",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts",
+                    "branches"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get shift by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts/{{shiftId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts",
+                    "{{shiftId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update shift",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"maxStartTime\": 60\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts/{{shiftId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts",
+                    "{{shiftId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle shift status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts/{{shiftId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts",
+                    "{{shiftId}}",
+                    "toggle-status"
+                  ]
+                },
+                "description": "Each call switches it."
+              },
+              "response": []
+            },
+            {
+              "name": "Delete shift",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts/{{shiftId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts",
+                    "{{shiftId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "7. Modules (Dine In, Takeaway, Delivery)",
+          "item": [
+            {
+              "name": "Get modules",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/modules?branchId={{branchId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "modules"
+                  ],
+                  "query": [
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "description": "Not sent = all branches",
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Change a module in one branch",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"branchId\": \"{{branchId}}\",\n  \"status\": \"active\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/modules/delivery",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "modules",
+                    "delivery"
+                  ]
+                },
+                "description": "Last part of the path: dine_in | takeaway | delivery. The last active module of a branch can't be closed."
+              },
+              "response": []
+            },
+            {
+              "name": "Change a module in all branches",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"allBranches\": true,\n  \"status\": \"active\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/modules/delivery",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "modules",
+                    "delivery"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "8. Platforms (Talabat...)",
+          "item": [
+            {
+              "name": "Create platform",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"groupModuleId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"groupName\": \"Talabat\",\n  \"percentageType\": \"increase\",\n  \"percentage\": 15,\n  \"due\": true,\n  \"status\": \"active\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/group-modules",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "group-modules"
+                  ]
+                },
+                "description": "percentageType: increase | decrease. icon can be a base64 image."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all platforms",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/group-modules",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "group-modules"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "active",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get platform by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/group-modules/{{groupModuleId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "group-modules",
+                    "{{groupModuleId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update platform",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"percentage\": 20\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/group-modules/{{groupModuleId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "group-modules",
+                    "{{groupModuleId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get what the platform owes",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/group-modules/{{groupModuleId}}/due",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "group-modules",
+                    "{{groupModuleId}}",
+                    "due"
+                  ],
+                  "query": [
+                    {
+                      "key": "from",
+                      "value": "2026-12-01",
+                      "disabled": true
+                    },
+                    {
+                      "key": "to",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    },
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Record a platform payment",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"amount\": \"100.00\",\n  \"financialAccountId\": \"{{cardAccountId}}\",\n  \"reference\": \"TRX-88123\",\n  \"note\": \"Weekly payment\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/group-modules/{{groupModuleId}}/payments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "group-modules",
+                    "{{groupModuleId}}",
+                    "payments"
+                  ]
+                },
+                "description": "Refused when the amount is more than the platform owes. It owes 0 until POS orders are built."
+              },
+              "response": []
+            },
+            {
+              "name": "Delete platform",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/group-modules/{{groupModuleId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "group-modules",
+                    "{{groupModuleId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "9. Halls",
+          "item": [
+            {
+              "name": "Create hall",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"hallId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Main Hall\",\n  \"nameAr\": \"الصالة الرئيسية\",\n  \"nameFr\": \"Salle Principale\",\n  \"branch_id\": \"{{branchId}}\",\n  \"lat\": \"30.0444\",\n  \"lng\": \"31.2357\",\n  \"status\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all halls",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "true",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branch_id",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get branches",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls",
+                    "branches"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get hall by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls/{{hallId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls",
+                    "{{hallId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update hall",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"VIP Hall\",\n  \"nameAr\": \"صالة كبار الزوار\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls/{{hallId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls",
+                    "{{hallId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle hall status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls/{{hallId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls",
+                    "{{hallId}}",
+                    "toggle-status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete hall",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls/{{hallId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls",
+                    "{{hallId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "10. Hall Tables",
+          "item": [
+            {
+              "name": "Create table",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"tableId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"tbl_number\": \"T-12\",\n  \"capacity\": 4,\n  \"hall_id\": \"{{hallId}}\",\n  \"status\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables"
+                  ]
+                },
+                "description": "The QR code is generated automatically."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all tables",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "true",
+                      "disabled": true
+                    },
+                    {
+                      "key": "occupied",
+                      "value": "false",
+                      "disabled": true
+                    },
+                    {
+                      "key": "hall_id",
+                      "value": "{{hallId}}",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get halls",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables/halls",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables",
+                    "halls"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get table by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables/{{tableId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables",
+                    "{{tableId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update table",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"tbl_number\": \"T-15\",\n  \"capacity\": 6\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables/{{tableId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables",
+                    "{{tableId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle table status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables/{{tableId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables",
+                    "{{tableId}}",
+                    "toggle-status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle table occupied",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables/{{tableId}}/toggle-occupied",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables",
+                    "{{tableId}}",
+                    "toggle-occupied"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete table",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/hall-tables/{{tableId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "hall-tables",
+                    "{{tableId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "11. Captains",
+          "item": [
+            {
+              "name": "Create captain",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// A new phone and user name each time",
+                      "pm.collectionVariables.set(\"captainPhone\", \"011\" + Math.floor(10000000 + Math.random() * 89999999));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"captainId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"محمد علي\",\n  \"user_name\": \"captain_{{captainPhone}}\",\n  \"phone\": \"{{captainPhone}}\",\n  \"password\": \"123456\",\n  \"branch_id\": \"{{branchId}}\",\n  \"hall_ids\": [\n    \"{{hallId}}\"\n  ],\n  \"status\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all captains",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "true",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branch_id",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get branches",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders",
+                    "branches"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get halls of a branch",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders/halls?branch_id={{branchId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders",
+                    "halls"
+                  ],
+                  "query": [
+                    {
+                      "key": "branch_id",
+                      "value": "{{branchId}}",
+                      "description": "",
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get captain's halls",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders/{{captainId}}/halls",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders",
+                    "{{captainId}}",
+                    "halls"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get captain by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders/{{captainId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders",
+                    "{{captainId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update captain",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"محمد علي المعدل\",\n  \"hall_ids\": [\n    \"{{hallId}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders/{{captainId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders",
+                    "{{captainId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle captain status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders/{{captainId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders",
+                    "{{captainId}}",
+                    "toggle-status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete captain",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/captain-orders/{{captainId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "captain-orders",
+                    "{{captainId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "12. Printers",
+          "item": [
+            {
+              "name": "Create printer",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"printerId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Kitchen printer\",\n  \"type\": \"network\",\n  \"ip\": \"192.168.1.50\",\n  \"port\": 9100,\n  \"branchId\": \"{{branchId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/printers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "printers"
+                  ]
+                },
+                "description": "type: usb | network."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all printers",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/printers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "printers"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "type",
+                      "value": "network",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branch_id",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get printer by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/printers/{{printerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "printers",
+                    "{{printerId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update printer",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Kitchen printer 1\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/printers/{{printerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "printers",
+                    "{{printerId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete printer",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/printers/{{printerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "printers",
+                    "{{printerId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "13. Note Groups",
+          "description": "These routes are under /api/pos but use the admin token.",
+          "item": [
+            {
+              "name": "Create note group",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"noteGroupId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Cooking\",\n  \"nameAr\": \"درجة السواء\",\n  \"status\": \"active\",\n  \"noteItems\": [\n    {\n      \"name\": \"Well done\",\n      \"nameAr\": \"مستوي جيدًا\"\n    },\n    {\n      \"name\": \"Medium\",\n      \"nameAr\": \"وسط\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all note groups",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "active",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get note group by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes/{{noteGroupId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes",
+                    "{{noteGroupId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update note group",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Cooking level\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes/{{noteGroupId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes",
+                    "{{noteGroupId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Assign note group to a food",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"food_id\": \"{{foodId}}\",\n  \"note_group_id\": \"{{noteGroupId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes/assign-food",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes",
+                    "assign-food"
+                  ]
+                },
+                "description": "Send note_group_id: null to remove it. Run 'Get foods without an offer' in folder 15 first to fill foodId."
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle note group status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes/{{noteGroupId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes",
+                    "{{noteGroupId}}",
+                    "toggle-status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete note group",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes/{{noteGroupId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes",
+                    "{{noteGroupId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "14. Note Items",
+          "description": "These routes are under /api/pos but use the admin token.",
+          "item": [
+            {
+              "name": "Create note item",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"noteItemId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"group_note_id\": \"{{noteGroupId}}\",\n  \"name\": \"Rare\",\n  \"nameAr\": \"نصف سواء\",\n  \"status\": \"active\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes-items",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes-items"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all note items",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes-items",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes-items"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "group_note_id",
+                      "value": "{{noteGroupId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "active",
+                      "disabled": true
+                    },
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get items of a group",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes-items/group/{{noteGroupId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes-items",
+                    "group",
+                    "{{noteGroupId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get note item by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes-items/{{noteItemId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes-items",
+                    "{{noteItemId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update note item",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Blue rare\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes-items/{{noteItemId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes-items",
+                    "{{noteItemId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle note item status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes-items/{{noteItemId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes-items",
+                    "{{noteItemId}}",
+                    "toggle-status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete note item",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/notes-items/{{noteItemId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "notes-items",
+                    "{{noteItemId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "15. Food Offers",
+          "description": "These routes are under /api/pos but use the admin token.",
+          "item": [
+            {
+              "name": "Get foods without an offer",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"foodId\", data?.data?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/offers/available-foods",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "offers",
+                    "available-foods"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Saves the first food as foodId."
+              },
+              "response": []
+            },
+            {
+              "name": "Create offer",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"foodId\": \"{{foodId}}\",\n  \"offer_price\": 75,\n  \"offer_days\": [\n    \"friday\",\n    \"saturday\"\n  ],\n  \"offer_start\": \"12:00\",\n  \"offer_end\": \"18:00\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/offers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "offers"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all offers",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/offers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "offers"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get offer by food",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/offers/{{foodId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "offers",
+                    "{{foodId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update offer",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"offer_price\": 70,\n  \"offer_days\": [\n    \"friday\"\n  ],\n  \"offer_start\": \"12:00\",\n  \"offer_end\": \"20:00\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/offers/{{foodId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "offers",
+                    "{{foodId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete offer",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/offers/{{foodId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "offers",
+                    "{{foodId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "16. Bundles",
+          "item": [
+            {
+              "name": "Create bundle",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"bundleId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Family box\",\n  \"nameAr\": \"بوكس العائلة\",\n  \"startDate\": \"2026-12-01\",\n  \"endDate\": \"2027-12-31\",\n  \"price\": 250,\n  \"module\": [\n    \"pos\"\n  ],\n  \"branchIds\": [\n    \"{{branchId}}\"\n  ],\n  \"foods\": [\n    {\n      \"foodId\": \"{{foodId}}\",\n      \"quantity\": 2\n    }\n  ],\n  \"status\": \"active\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles"
+                  ]
+                },
+                "description": "module: pos | web | app."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all bundles",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get branches",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "branches"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get foods",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/foods",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "foods"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get bundle by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/{{bundleId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "{{bundleId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get bundle branches",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/{{bundleId}}/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "{{bundleId}}",
+                    "branches"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get bundle foods",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/{{bundleId}}/foods",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "{{bundleId}}",
+                    "foods"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update bundle",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"price\": 240\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/{{bundleId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "{{bundleId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle bundle status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/{{bundleId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "{{bundleId}}",
+                    "toggle-status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete bundle",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/bundles/{{bundleId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "bundles",
+                    "{{bundleId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "17. Expense Categories",
+          "item": [
+            {
+              "name": "Create expense category",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Cleaning\",\n  \"arName\": \"نظافة\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expense-categories",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expense-categories"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all expense categories",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"expenseCategoryId\", data?.data?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expense-categories",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expense-categories"
+                  ]
+                },
+                "description": "Saves the first category as expenseCategoryId."
+              },
+              "response": []
+            },
+            {
+              "name": "Get expense category by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expense-categories/{{expenseCategoryId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expense-categories",
+                    "{{expenseCategoryId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update expense category",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Cleaning supplies\",\n  \"arName\": \"أدوات نظافة\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expense-categories/{{expenseCategoryId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expense-categories",
+                    "{{expenseCategoryId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete expense category",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expense-categories/{{expenseCategoryId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expense-categories",
+                    "{{expenseCategoryId}}"
+                  ]
+                },
+                "description": "Refused while expenses use it."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "18. Expenses",
+          "item": [
+            {
+              "name": "Create expense",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Tissues\",\n  \"amount\": \"20.00\",\n  \"categoryId\": \"{{expenseCategoryId}}\",\n  \"cashierId\": \"{{cashPointId}}\",\n  \"financialAccountId\": \"{{cashAccountId}}\",\n  \"note\": \"For the hall\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expenses",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expenses"
+                  ]
+                },
+                "description": "Reduces the balance of the financial account."
+              },
+              "response": []
+            },
+            {
+              "name": "Get categories and accounts for select",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expenses/select",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expenses",
+                    "select"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get all expenses",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"expenseId\", data?.data?.[0]?.expensses?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expenses",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expenses"
+                  ]
+                },
+                "description": "Saves the first expense as expenseId."
+              },
+              "response": []
+            },
+            {
+              "name": "Get expense by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expenses/{{expenseId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expenses",
+                    "{{expenseId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update expense",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Tissues\",\n  \"amount\": \"25.00\",\n  \"categoryId\": \"{{expenseCategoryId}}\",\n  \"cashierId\": \"{{cashPointId}}\",\n  \"financialAccountId\": \"{{cashAccountId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expenses/{{expenseId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expenses",
+                    "{{expenseId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete expense",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/expenses/{{expenseId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "expenses",
+                    "{{expenseId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "19. Cash Report",
+          "item": [
+            {
+              "name": "Cash by restaurant, branch, POS and account",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/report/cash",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "report",
+                    "cash"
+                  ],
+                  "query": [
+                    {
+                      "key": "startDate",
+                      "value": "2026-12-01",
+                      "disabled": true
+                    },
+                    {
+                      "key": "endDate",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "cashierId",
+                      "value": "{{cashPointId}}",
+                      "description": "POS id",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "POS",
+      "description": "Base path /api/pos. For cashiers.",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{posToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "1. Auth",
+          "item": [
+            {
+              "name": "Login",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"posToken\", data?.token);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"identifier\": \"{{cashierIdentifier}}\",\n  \"password\": \"{{cashierPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "identifier: phone, userName or email. Optional: fcmToken. Saves posToken, used by every request in the POS folder. It doesn't start the shift."
+              },
+              "response": []
+            },
+            {
+              "name": "My profile and open shift",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/auth/profile",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "auth",
+                    "profile"
+                  ]
+                },
+                "description": "shift.timeEnded: true means the shift time is over: show the close or continue dialog."
+              },
+              "response": []
+            },
+            {
+              "name": "Logout",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/auth/logout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "auth",
+                    "logout"
+                  ]
+                },
+                "description": "Closes the shift too. Refused while a session is still open."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "2. Bootstrap",
+          "item": [
+            {
+              "name": "Load the POS",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/bootstrap",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "bootstrap"
+                  ]
+                },
+                "description": "Modules, platforms, shifts (canStart), cash points, accounts and printers of the cashier's branch. Choose shiftId and cashPointId from it."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "3. Shift",
+          "item": [
+            {
+              "name": "Start shift (opens the session)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"sessionId\", data?.data?.session?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"shiftId\": \"{{shiftId}}\",\n  \"cashPointId\": \"{{cashPointId}}\",\n  \"openingCash\": \"500.00\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/shifts/start",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "shifts",
+                    "start"
+                  ]
+                },
+                "description": "cashPointId can be left out when the branch has one active POS. Without openingCash, the cash the POS holds now is used."
+              },
+              "response": []
+            },
+            {
+              "name": "Continue after the shift time ended",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/shifts/continue",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "shifts",
+                    "continue"
+                  ]
+                },
+                "description": "The Continue answer to the shift.ended socket event. Refused with SHIFT_TIME_NOT_ENDED before the end time."
+              },
+              "response": []
+            },
+            {
+              "name": "Close shift",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/shifts/close",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "shifts",
+                    "close"
+                  ]
+                },
+                "description": "Close every open session first. The cashier stays logged in."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "4. Sessions",
+          "item": [
+            {
+              "name": "My open sessions",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/sessions/current",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "sessions",
+                    "current"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Open another session",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"sessionId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"cashPointId\": \"{{cashPointId}}\",\n  \"openingCash\": \"500.00\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/sessions/open",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "sessions",
+                    "open"
+                  ]
+                },
+                "description": "For a second POS, or to open again after closing one. A POS has one open session at a time."
+              },
+              "response": []
+            },
+            {
+              "name": "Session cash summary",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/sessions/{{sessionId}}/summary",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "sessions",
+                    "{{sessionId}}",
+                    "summary"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Cash in or out",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"type\": \"out\",\n  \"amount\": \"50.00\",\n  \"reason\": \"Bought ice\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/sessions/{{sessionId}}/cash-movements",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "sessions",
+                    "{{sessionId}}",
+                    "cash-movements"
+                  ]
+                },
+                "description": "type: in | out. The cashier needs pos.drawer.cash_movement in roles."
+              },
+              "response": []
+            },
+            {
+              "name": "Close session",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"countedCash\": \"450.00\",\n  \"note\": \"\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/sessions/{{sessionId}}/close",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "sessions",
+                    "{{sessionId}}",
+                    "close"
+                  ]
+                },
+                "description": "The difference between counted and expected cash is saved."
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api",
+      "type": "string"
+    },
+    {
+      "key": "adminEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cashierIdentifier",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cashierPassword",
+      "value": "123456",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminRefreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "posToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "branchId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cardAccountId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "safeAccountId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cashPointId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cashAccountId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cashierManId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shiftId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "groupModuleId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hallId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tableId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "captainId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "captainPhone",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "printerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "noteGroupId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "noteItemId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "foodId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "bundleId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "expenseCategoryId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "expenseId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sessionId",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

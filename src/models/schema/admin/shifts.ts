@@ -20,6 +20,8 @@ export const shifts = mysqlTable("shifts", {
     nameFr: varchar("name_fr", { length: 255 }),
     from: time("from").notNull(),
     to: time("to").notNull(),
+    // How long before `from` a cashier may start this shift (a duration, 00:30 = 30 minutes). NULL = not early
+    maxStartTime: time("max_start_time"),
     isTomorrow: boolean("is_tomorrow").default(false).notNull(),
     status: mysqlEnum("status", ["active", "inactive"]).default("active").notNull(),
     createdAt: timestamp("created_at").defaultNow(),

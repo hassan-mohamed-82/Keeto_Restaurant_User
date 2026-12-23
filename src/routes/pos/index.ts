@@ -3,6 +3,7 @@ import { authenticated } from "../../middlewares/authenticated";
 import { authorizeRoles } from "../../middlewares/authorized";
 import { invalidateCache } from "../../middlewares/invalidateCache";
 import authRouter from "./auth";
+import CashierRouter from "./cashier";
 import ShiftsRouter from "./shifts";
 import BundleRouter from "../admin/bundles";
 import NotesRouter from "./notes";
@@ -12,13 +13,14 @@ import OfferRouter from "./offers";
 const router = Router();
 
 router.use("/auth", authRouter);
+router.use("/shifts", ShiftsRouter); // the cashier's own shift
+router.use(CashierRouter);
 router.use(authenticated, authorizeRoles("owner", "subadmin", "branch_manager", "staff"));
 
 // أضفنا ميدل وير لمسح الكاش تلقائياً عند أي تعديل من الأدمن
 router.use(invalidateCache);
 
 // POS Routes
-router.use("/shifts", ShiftsRouter);
 router.use("/bundles", BundleRouter);
 router.use("/notes", NotesRouter);
 router.use("/notes-items", NotesItemsRouter);

@@ -42,6 +42,7 @@ export const MODULES = [
     // ─── Finance ──────────────────────────────────────────
     "restaurant_wallet",
     "financialAccount",
+    "groupModules",        // outside platforms (Talabat...) and what they owe
     "expense",
     "expenseCategory",
     "report",

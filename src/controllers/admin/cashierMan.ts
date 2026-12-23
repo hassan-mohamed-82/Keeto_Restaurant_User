@@ -1,14 +1,32 @@
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
-import { cashierMen, branches, cashiers } from "../../models/schema";
+import { cashierMen, cashierShifts, branches, cashiers } from "../../models/schema";
 import { eq, and, desc, count, or, like, ne } from "drizzle-orm";
 import { SuccessResponse } from "../../utils/response";
-import { BadRequest, NotFound } from "../../Errors";
+import { BadRequest, ConflictError, NotFound } from "../../Errors";
+import { assertEmail, assertPhone, assertUserName, isUserNameTaken, normalizePhone } from "../../helpers/cashierIdentity.helper";
+import { randomInt } from "crypto";
 import { v4 as uuidv4 } from "uuid";
 import bcrypt from "bcrypt";
 import { saveBase64Image, handleImageUpdate, deleteImage } from "../../utils/handleImages";
 import { extractLang, getLocalizedName, parseJsonArray } from "../../helpers/localization.helper";
 import { ALLOWED_REPORT_PERMISSIONS } from "../../validation/pos/cashierMan";
+
+// ==========================================
+// Helpers
+// ==========================================
+/** "Ahmed Ali" -> "ahmed4821". Names without Latin letters become "cashier4821". */
+const generateUserName = async (name?: string | null) => {
+    const base = (name ?? "").trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "cashier";
+    for (let digits = 4; digits <= 9; digits++) {
+        const min = 10 ** (digits - 1);
+        for (let attempt = 0; attempt < 5; attempt++) {
+            const candidate = `${base}${randomInt(min, min * 10)}`;
+            if (!(await isUserNameTaken(candidate))) return candidate;
+        }
+    }
+    throw new ConflictError("Could not generate a user name, try again");
+};
 
 // ==========================================
 // 1. Create CashierMan
@@ -23,6 +41,7 @@ export const createCashierMan = async (req: Request, res: Response) => {
         name,
         user_name,
         phone,
+        email,
         password,
         branch_id,
         branchId,
@@ -47,37 +66,13 @@ export const createCashierMan = async (req: Request, res: Response) => {
         throw new BadRequest("Invalid branch selected: branch not found or does not belong to your restaurant");
     }
 
-    // 2. Check user_name uniqueness within restaurant
-    const [existingUserName] = await db
-        .select({ id: cashierMen.id })
-        .from(cashierMen)
-        .where(
-            and(
-                eq(cashierMen.restaurantId, restaurantId),
-                eq(cashierMen.userName, user_name.trim())
-            )
-        )
-        .limit(1);
+    // 2. user_name: generated when not sent, unique across all restaurants
+    const requestedUserName = user_name ? user_name.trim() : "";
+    if (requestedUserName) await assertUserName(requestedUserName);
+    if (email) await assertEmail(email);
 
-    if (existingUserName) {
-        throw new BadRequest("User name is already in use in your restaurant");
-    }
-
-    // 3. Check phone uniqueness within restaurant
-    const [existingPhone] = await db
-        .select({ id: cashierMen.id })
-        .from(cashierMen)
-        .where(
-            and(
-                eq(cashierMen.restaurantId, restaurantId),
-                eq(cashierMen.phone, phone.trim())
-            )
-        )
-        .limit(1);
-
-    if (existingPhone) {
-        throw new BadRequest("Phone number is already in use in your restaurant");
-    }
+    // 3. Phone: unique across all restaurants
+    await assertPhone(phone);
 
     // 4. Hash password with bcrypt
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -98,15 +93,18 @@ export const createCashierMan = async (req: Request, res: Response) => {
     const rawMyId = my_id !== undefined ? my_id : myId;
     const finalMyId = rawMyId && typeof rawMyId === "string" && rawMyId.trim() !== "" ? rawMyId.trim() : null;
 
+    const finalUserName = requestedUserName || await generateUserName(name);
+
     const id = uuidv4();
     await db.insert(cashierMen).values({
         id,
         restaurantId,
         branchId: targetBranchId,
         myId: finalMyId,
-        name: name ? name.trim() : user_name.trim(),
-        userName: user_name.trim(),
+        name: name ? name.trim() : finalUserName,
+        userName: finalUserName,
         phone: phone.trim(),
+        email: email || null,
         password: hashedPassword,
         image: savedImageUrl,
         roles: parsedRoles,
@@ -123,6 +121,7 @@ export const createCashierMan = async (req: Request, res: Response) => {
             name: cashierMen.name,
             userName: cashierMen.userName,
             phone: cashierMen.phone,
+            email: cashierMen.email,
             image: cashierMen.image,
             roles: cashierMen.roles,
             report_perimission: cashierMen.report_perimission,
@@ -210,6 +209,7 @@ export const getAllCashierMen = async (req: Request, res: Response) => {
                     name: cashierMen.name,
                     userName: cashierMen.userName,
                     phone: cashierMen.phone,
+            email: cashierMen.email,
                     image: cashierMen.image,
                     roles: cashierMen.roles,
                     report_perimission: cashierMen.report_perimission,
@@ -239,6 +239,7 @@ export const getAllCashierMen = async (req: Request, res: Response) => {
                     name: cashierMen.name,
                     userName: cashierMen.userName,
                     phone: cashierMen.phone,
+            email: cashierMen.email,
                     image: cashierMen.image,
                     roles: cashierMen.roles,
                     report_perimission: cashierMen.report_perimission,
@@ -268,7 +269,9 @@ export const getAllCashierMen = async (req: Request, res: Response) => {
         my_id: item.myId,
         name: item.name,
         user_name: item.userName,
+        userName: item.userName,
         phone: item.phone,
+        email: item.email,
         image: item.image,
         roles: parseJsonArray(item.roles),
         report_perimission: parseJsonArray(item.report_perimission),
@@ -372,6 +375,7 @@ export const getCashierManById = async (req: Request, res: Response) => {
             name: cashierMen.name,
             userName: cashierMen.userName,
             phone: cashierMen.phone,
+            email: cashierMen.email,
             image: cashierMen.image,
             roles: cashierMen.roles,
             report_perimission: cashierMen.report_perimission,
@@ -398,7 +402,9 @@ export const getCashierManById = async (req: Request, res: Response) => {
         my_id: row.myId,
         name: row.name,
         user_name: row.userName,
+        userName: row.userName,
         phone: row.phone,
+        email: row.email,
         image: row.image,
         roles: parseJsonArray(row.roles),
         report_perimission: parseJsonArray(row.report_perimission),
@@ -452,6 +458,7 @@ export const updateCashierMan = async (req: Request, res: Response) => {
         name,
         user_name,
         phone,
+        email,
         password,
         branch_id,
         branchId,
@@ -478,46 +485,19 @@ export const updateCashierMan = async (req: Request, res: Response) => {
 
     // Check user_name uniqueness if changed
     if (user_name && user_name.trim() !== existing.userName) {
-        const [existingUserName] = await db
-            .select({ id: cashierMen.id })
-            .from(cashierMen)
-            .where(
-                and(
-                    eq(cashierMen.restaurantId, restaurantId),
-                    eq(cashierMen.userName, user_name.trim()),
-                    ne(cashierMen.id, id)
-                )
-            )
-            .limit(1);
-
-        if (existingUserName) {
-            throw new BadRequest("User name is already in use in your restaurant");
-        }
+        await assertUserName(user_name.trim(), id);
     }
+
+    if (email && email !== existing.email) await assertEmail(email, id);
 
     // Check phone uniqueness if changed
-    if (phone && phone.trim() !== existing.phone) {
-        const [existingPhone] = await db
-            .select({ id: cashierMen.id })
-            .from(cashierMen)
-            .where(
-                and(
-                    eq(cashierMen.restaurantId, restaurantId),
-                    eq(cashierMen.phone, phone.trim()),
-                    ne(cashierMen.id, id)
-                )
-            )
-            .limit(1);
-
-        if (existingPhone) {
-            throw new BadRequest("Phone number is already in use in your restaurant");
-        }
-    }
+    if (phone && phone !== normalizePhone(existing.phone)) await assertPhone(phone, id);
 
     const updateData: Partial<typeof cashierMen.$inferInsert> = {};
     if (name !== undefined) updateData.name = name.trim();
     if (user_name !== undefined) updateData.userName = user_name.trim();
     if (phone !== undefined) updateData.phone = phone.trim();
+    if (email !== undefined) updateData.email = email || null;
     if (targetBranchId !== undefined) updateData.branchId = targetBranchId;
     if (roles !== undefined) updateData.roles = parseJsonArray(roles);
     if (report_perimission !== undefined) updateData.report_perimission = parseJsonArray(report_perimission);
@@ -555,6 +535,7 @@ export const updateCashierMan = async (req: Request, res: Response) => {
             name: cashierMen.name,
             userName: cashierMen.userName,
             phone: cashierMen.phone,
+            email: cashierMen.email,
             image: cashierMen.image,
             roles: cashierMen.roles,
             report_perimission: cashierMen.report_perimission,
@@ -591,6 +572,14 @@ export const deleteCashierMan = async (req: Request, res: Response) => {
 
     if (!existing) {
         throw new NotFound("Cashier not found");
+    }
+
+    const [worked] = await db.select({ id: cashierShifts.id }).from(cashierShifts)
+        .where(eq(cashierShifts.cashierManId, id)).limit(1);
+    if (worked) {
+        throw new ConflictError("This cashier has worked shifts and can't be deleted. Deactivate the account instead", {
+            reason: "CASHIER_HAS_SHIFTS",
+        });
     }
 
     // Delete image file first before removing database record

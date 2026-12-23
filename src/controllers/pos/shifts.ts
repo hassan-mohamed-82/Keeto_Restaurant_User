@@ -1,446 +1,113 @@
 import { Request, Response } from "express";
-import { db } from "../../models/connection";
-import { shifts, branches } from "../../models/schema";
-import { eq, and, desc, inArray, or, like, count } from "drizzle-orm";
-import { SuccessResponse } from "../../utils/response";
-import { BadRequest, NotFound } from "../../Errors";
+import { and, eq, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
-import { extractLang, getLocalizedName, Language } from "../../helpers/localization.helper";
+import { db } from "../../models/connection";
+import { cashierMen, cashierShifts, posSessions, shifts } from "../../models/schema";
+import { ConflictError, ForbiddenError } from "../../Errors";
+import { SuccessResponse } from "../../utils/response";
+import { fromCents, toCents } from "../../helpers/money.helper";
+import { getShiftWindow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
+import { openFirstSession } from "./sessions";
+import { getCashier } from "../../middlewares/cashierAuth";
+import type { DbTx } from "../../helpers/financialLedger.helper";
 
-/**
- * Calculates whether the shift spans to the next day.
- * Returns true if `to < from`, otherwise false.
- */
-export const calculateIsTomorrow = (fromTime: string, toTime: string): boolean => {
-    const toMinutes = (timeStr: string): number => {
-        const parts = timeStr.split(":").map(Number);
-        const hours = parts[0] || 0;
-        const minutes = parts[1] || 0;
-        return hours * 60 + minutes;
+// وردية الكاشير على الـ POS. إدارة الورديات نفسها في controllers/admin/shifts.ts
+const shiftNotStarted = () => new ConflictError("Start a shift first", { reason: "SHIFT_NOT_STARTED" });
+
+// POST /shifts/start  { shiftId, cashPointId?, openingCash? }
+// يبدأ الوردية ويفتح جلسة الدرج معاً: لو الجلسة لم تفتح، الوردية لا تبدأ
+export const startShift = async (req: Request, res: Response) => {
+    const cashier = getCashier(res);
+    const now = new Date();
+
+    const data = await runOpeningTx(cashier.branchId, async (tx) => {
+        // ضغطتان في نفس اللحظة: الثانية تنتظر هنا
+        await tx.select({ id: cashierMen.id }).from(cashierMen).where(eq(cashierMen.id, cashier.id)).for("update");
+        const open = await lockOpenShift(tx, cashier.id);
+        if (open) {
+            throw new ConflictError("You already have an open shift", {
+                reason: "SHIFT_ALREADY_STARTED", shift: presentShift(open, now),
+            });
+        }
+
+        const [shift] = await tx.select().from(shifts)
+            .where(and(eq(shifts.id, req.body.shiftId), eq(shifts.branchId, cashier.branchId))).limit(1);
+        const window = shift?.status === "active" ? getShiftWindow(shift, now) : null;
+        if (!shift || !window) {
+            throw new ForbiddenError("This shift is not available now", {
+                reason: "SHIFT_NOT_AVAILABLE",
+                ...(shift?.status === "active" && {
+                    startTime: shift.from.slice(0, 5), endTime: shift.to.slice(0, 5),
+                    maxStartTime: shift.maxStartTime ? timeToMinutes(shift.maxStartTime) : 0,
+                }),
+            });
+        }
+
+        const id = uuidv4();
+        await tx.insert(cashierShifts).values({
+            id, restaurantId: cashier.restaurantId, branchId: cashier.branchId,
+            shiftId: shift.id, shiftName: shift.name,
+            cashierManId: cashier.id, openCashierManId: cashier.id,
+            startedAt: now, expectedEndAt: window.endAt,
+        });
+        const [row] = await tx.select().from(cashierShifts).where(eq(cashierShifts.id, id));
+        const session = await openFirstSession(tx, cashier, row, req.body.cashPointId, req.body.openingCash);
+        return { ...presentShift(row, now), session };
+    });
+    return SuccessResponse(res, { message: "Shift started and session opened", data }, 201);
+};
+
+// POST /shifts/continue
+// الكاشير يكمل على نفس الوردية بعد وقتها (overtime). لا يوجد تذكير بعدها
+export const continueShift = async (_req: Request, res: Response) => {
+    const cashier = getCashier(res);
+    const now = new Date();
+
+    const data = await db.transaction(async (tx) => {
+        const open = await lockOpenShift(tx, cashier.id);
+        if (!open) throw shiftNotStarted();
+        if (!open.expectedEndAt || now < open.expectedEndAt) {
+            throw new ConflictError("The shift time has not ended yet", {
+                reason: "SHIFT_TIME_NOT_ENDED", expectedEndAt: open.expectedEndAt,
+            });
+        }
+        const continuedAt = open.continuedAt ?? now;
+        await tx.update(cashierShifts).set({ continuedAt }).where(eq(cashierShifts.id, open.id));
+        return presentShift({ ...open, continuedAt }, now);
+    });
+    return SuccessResponse(res, { message: "You are still on the same shift", data });
+};
+
+/** Closes the cashier's own shift only. Other cashiers on the same shift are not affected. */
+export const closeOpenShift = async (tx: DbTx, cashierManId: string) => {
+    const open = await lockOpenShift(tx, cashierManId);
+    if (!open) return null;
+
+    const openSessions = await listOpenSessions(tx, cashierManId);
+    if (openSessions.length) {
+        throw new ConflictError("Close your open sessions first", { reason: "SESSION_STILL_OPEN", openSessions });
+    }
+
+    const endedAt = new Date();
+    await tx.update(cashierShifts).set({ status: "closed", openCashierManId: null, endedAt })
+        .where(eq(cashierShifts.id, open.id));
+
+    const [totals] = await tx.select({
+        n: sql<string>`COUNT(*)`,
+        difference: sql<string>`COALESCE(SUM(${posSessions.difference}), 0)`,
+    }).from(posSessions).where(eq(posSessions.cashierShiftId, open.id));
+
+    return {
+        ...presentShift({ ...open, status: "closed", endedAt }, endedAt),
+        sessionsCount: Number(totals.n),
+        cashDifference: fromCents(toCents(totals.difference, "difference")),
     };
-    return toMinutes(toTime) < toMinutes(fromTime);
 };
 
-/**
- * Helper to enrich shifts with localized branch details
- */
-async function enrichShiftsWithBranches<
-    T extends { branchId: string; name: string; nameAr?: string | null; nameFr?: string | null }
->(items: T[], restaurantId: string, lang: Language = "en") {
-    if (items.length === 0) return items;
-
-    const branchIds = Array.from(new Set(items.map((i) => i.branchId).filter(Boolean)));
-    const branchList =
-        branchIds.length > 0
-            ? await db
-                .select({
-                    id: branches.id,
-                    name: branches.name,
-                    nameAr: branches.nameAr,
-                    nameFr: branches.nameFr,
-                })
-                .from(branches)
-                .where(
-                    and(
-                        eq(branches.restaurantId, restaurantId),
-                        inArray(branches.id, branchIds)
-                    )
-                )
-            : [];
-
-    const branchMap = new Map<
-        string,
-        { id: string; name: string; nameAr: string | null; nameFr: string | null }
-    >();
-    for (const b of branchList) {
-        branchMap.set(b.id, b);
-    }
-
-    return items.map((item) => {
-        const branchObj = branchMap.get(item.branchId);
-        return {
-            ...item,
-            name: getLocalizedName(item, lang),
-            branch: branchObj
-                ? {
-                    id: branchObj.id,
-                    name: getLocalizedName(branchObj, lang),
-                    nameAr: branchObj.nameAr,
-                    nameFr: branchObj.nameFr,
-                }
-                : null,
-        };
-    });
-}
-
-// ==========================================
-// 1. Create Shift
-// ==========================================
-export const createShift = async (req: Request, res: Response) => {
-    const restaurantId = req.user?.restaurantId || req.user?.id;
-    if (!restaurantId) {
-        throw new BadRequest("Restaurant context is missing or unauthorized");
-    }
-
-    const lang = extractLang(req);
-    const { name, nameAr, nameFr, branchId, branch_id, from, to, status } = req.body;
-    const finalBranchId = branchId || branch_id;
-
-    if (!name || !from || !to || !finalBranchId) {
-        throw new BadRequest("Missing required fields: name, branch_id, from, to");
-    }
-
-    // Verify branch belongs to this restaurant
-    const [branchCheck] = await db
-        .select({ id: branches.id })
-        .from(branches)
-        .where(and(eq(branches.id, finalBranchId), eq(branches.restaurantId, restaurantId)))
-        .limit(1);
-
-    if (!branchCheck) {
-        throw new BadRequest("Selected branch does not belong to this restaurant or does not exist");
-    }
-
-    // Auto-calculate isTomorrow: true if to < from, else false
-    const isTomorrow = calculateIsTomorrow(from, to);
-
-    const id = uuidv4();
-    await db.insert(shifts).values({
-        id,
-        restaurantId,
-        branchId: finalBranchId,
-        name,
-        nameAr: nameAr || null,
-        nameFr: nameFr || null,
-        from,
-        to,
-        isTomorrow,
-        status: status || "active",
-    });
-
-    const [createdShift] = await db
-        .select()
-        .from(shifts)
-        .where(eq(shifts.id, id))
-        .limit(1);
-
-    const [enriched] = await enrichShiftsWithBranches([createdShift], restaurantId, lang);
-
-    return SuccessResponse(
-        res,
-        {
-            message: "Shift created successfully",
-            data: enriched || createdShift,
-        },
-        201
-    );
-};
-
-// ==========================================
-// 2. Get All Shifts (Restaurant Scoped)
-// ==========================================
-export const getAllShifts = async (req: Request, res: Response) => {
-    const restaurantId = req.user?.restaurantId || req.user?.id;
-    if (!restaurantId) {
-        throw new BadRequest("Restaurant context is missing or unauthorized");
-    }
-
-    const lang = extractLang(req);
-    const params = { ...req.query, ...req.body, ...req.params };
-    const { status, search } = params;
-
-    const rawBranchId =
-        req.query?.branch_id ||
-        req.query?.branchId ||
-        req.body?.branch_id ||
-        req.body?.branchId ||
-        req.params?.branch_id ||
-        req.params?.branchId ||
-        params.branch_id ||
-        params.branchId;
-
-    const conditions: any[] = [eq(shifts.restaurantId, restaurantId)];
-
-    if (status && (status === "active" || status === "inactive")) {
-        conditions.push(eq(shifts.status, status));
-    }
-
-    // Filter by branch_id if provided and not "all"
-    if (rawBranchId) {
-        if (Array.isArray(rawBranchId)) {
-            const filtered = rawBranchId.filter(
-                (b) => typeof b === "string" && b.trim().toLowerCase() !== "all" && b.trim() !== ""
-            );
-            if (filtered.length > 0 && filtered.length === rawBranchId.length) {
-                conditions.push(inArray(shifts.branchId, filtered));
-            }
-        } else if (typeof rawBranchId === "string") {
-            const trimmed = rawBranchId.trim();
-            if (trimmed.toLowerCase() !== "all" && trimmed !== "") {
-                conditions.push(eq(shifts.branchId, trimmed));
-            }
-        }
-    }
-
-    if (search && typeof search === "string" && search.trim() !== "") {
-        const term = `%${search.trim()}%`;
-        conditions.push(
-            or(
-                like(shifts.name, term),
-                like(shifts.nameAr, term),
-                like(shifts.nameFr, term)
-            ) as any
-        );
-    }
-
-    const { all } = params;
-    const page = Math.max(1, parseInt(params.page as string) || 1);
-    const limit = Math.max(1, Math.min(100, parseInt(params.limit as string) || 10));
-    const offset = (page - 1) * limit;
-
-    const isAll = all === "true";
-
-    const [totalCountResult, rawShifts] = await Promise.all([
-        db
-            .select({ count: count() })
-            .from(shifts)
-            .where(and(...conditions)),
-        isAll
-            ? db
-                .select()
-                .from(shifts)
-                .where(and(...conditions))
-                .orderBy(desc(shifts.createdAt))
-            : db
-                .select()
-                .from(shifts)
-                .where(and(...conditions))
-                .orderBy(desc(shifts.createdAt))
-                .limit(limit)
-                .offset(offset),
-    ]);
-
-    const totalItems = Number(totalCountResult[0]?.count || 0);
-    const totalPages = isAll ? 1 : Math.ceil(totalItems / limit);
-    const enrichedList = await enrichShiftsWithBranches(rawShifts, restaurantId, lang);
-
-    return SuccessResponse(res, {
-        message: "Shifts fetched successfully",
-        data: enrichedList,
-        pagination: {
-            page: isAll ? 1 : page,
-            limit: isAll ? totalItems : limit,
-            totalItems,
-            totalPages,
-        },
-    });
-};
-
-// ==========================================
-// 3. Get Shift By ID
-// ==========================================
-export const getShiftById = async (req: Request, res: Response) => {
-    const restaurantId = req.user?.restaurantId || req.user?.id;
-    if (!restaurantId) {
-        throw new BadRequest("Restaurant context is missing or unauthorized");
-    }
-
-    const { id } = req.params;
-
-    // If client hits /:id with "all", route to getAllShifts
-    if (id && id.toLowerCase() === "all") {
-        return getAllShifts(req, res);
-    }
-
-    const lang = extractLang(req);
-
-    const [shift] = await db
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)))
-        .limit(1);
-
-    if (!shift) {
-        throw new NotFound("Shift not found");
-    }
-
-    const [enriched] = await enrichShiftsWithBranches([shift], restaurantId, lang);
-
-    return SuccessResponse(res, {
-        message: "Shift fetched successfully",
-        data: enriched || shift,
-    });
-};
-
-// ==========================================
-// 4. Update Shift
-// ==========================================
-export const updateShift = async (req: Request, res: Response) => {
-    const restaurantId = req.user?.restaurantId || req.user?.id;
-    if (!restaurantId) {
-        throw new BadRequest("Restaurant context is missing or unauthorized");
-    }
-
-    const lang = extractLang(req);
-    const { id } = req.params;
-
-    // Check if shift exists and belongs to this restaurant
-    const [existingShift] = await db
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)))
-        .limit(1);
-
-    if (!existingShift) {
-        throw new NotFound("Shift not found");
-    }
-
-    const { name, nameAr, nameFr, branchId, branch_id, from, to, status } = req.body;
-    const finalBranchId = branchId || branch_id;
-
-    if (finalBranchId) {
-        const [branchCheck] = await db
-            .select({ id: branches.id })
-            .from(branches)
-            .where(and(eq(branches.id, finalBranchId), eq(branches.restaurantId, restaurantId)))
-            .limit(1);
-
-        if (!branchCheck) {
-            throw new BadRequest("Selected branch does not belong to this restaurant or does not exist");
-        }
-    }
-
-    const newFrom = from !== undefined ? from : existingShift.from;
-    const newTo = to !== undefined ? to : existingShift.to;
-
-    // Recalculate isTomorrow if from or to was provided
-    const isTomorrow = calculateIsTomorrow(newFrom, newTo);
-
-    await db
-        .update(shifts)
-        .set({
-            ...(name !== undefined && { name }),
-            ...(nameAr !== undefined && { nameAr }),
-            ...(nameFr !== undefined && { nameFr }),
-            ...(finalBranchId !== undefined && { branchId: finalBranchId }),
-            ...(from !== undefined && { from }),
-            ...(to !== undefined && { to }),
-            ...(status !== undefined && { status }),
-            isTomorrow,
-        })
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)));
-
-    const [updatedShift] = await db
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)))
-        .limit(1);
-
-    const [enriched] = await enrichShiftsWithBranches([updatedShift], restaurantId, lang);
-
-    return SuccessResponse(res, {
-        message: "Shift updated successfully",
-        data: enriched || updatedShift,
-    });
-};
-
-// ==========================================
-// 5. Delete Shift
-// ==========================================
-export const deleteShift = async (req: Request, res: Response) => {
-    const restaurantId = req.user?.restaurantId || req.user?.id;
-    if (!restaurantId) {
-        throw new BadRequest("Restaurant context is missing or unauthorized");
-    }
-
-    const { id } = req.params;
-
-    const [existingShift] = await db
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)))
-        .limit(1);
-
-    if (!existingShift) {
-        throw new NotFound("Shift not found");
-    }
-
-    await db
-        .delete(shifts)
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)));
-
-    return SuccessResponse(res, {
-        message: "Shift deleted successfully",
-    });
-};
-
-// ==========================================
-// 6. Toggle Shift Status (Active / Inactive)
-// ==========================================
-export const toggleShiftStatus = async (req: Request, res: Response) => {
-    const restaurantId = req.user?.restaurantId || req.user?.id;
-    if (!restaurantId) {
-        throw new BadRequest("Restaurant context is missing or unauthorized");
-    }
-
-    const { id } = req.params;
-
-    const [existingShift] = await db
-        .select()
-        .from(shifts)
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)))
-        .limit(1);
-
-    if (!existingShift) {
-        throw new NotFound("Shift not found");
-    }
-
-    const newStatus = existingShift.status === "active" ? "inactive" : "active";
-
-    await db
-        .update(shifts)
-        .set({ status: newStatus })
-        .where(and(eq(shifts.id, id), eq(shifts.restaurantId, restaurantId)));
-
-    return SuccessResponse(res, {
-        message: `Shift status changed to ${newStatus}`,
-        data: { id, status: newStatus },
-    });
-};
-
-// ==========================================
-// 7. Get Branches (Localized by lang en, ar, fr with fallback to en)
-// ==========================================
-export const getBranches = async (req: Request, res: Response) => {
-    const restaurantId = req.user?.restaurantId || req.user?.id;
-    if (!restaurantId) {
-        throw new BadRequest("Restaurant context is missing or unauthorized");
-    }
-
-    const lang = extractLang(req);
-
-    const myBranches = await db
-        .select({
-            id: branches.id,
-            name: branches.name,
-            nameAr: branches.nameAr,
-            nameFr: branches.nameFr,
-        })
-        .from(branches)
-        .where(
-            and(
-                eq(branches.restaurantId, restaurantId),
-                eq(branches.status, "active")
-            )
-        );
-
-    const formatted = myBranches.map((b) => ({
-        id: b.id,
-        name: getLocalizedName(b, lang),
-    }));
-
-    return SuccessResponse(res, {
-        message: "Branches fetched successfully",
-        data: formatted,
-    });
+// POST /shifts/close — يقفل الوردية ويفضل مسجل دخول ليبدأ وردية أخرى
+export const closeShift = async (_req: Request, res: Response) => {
+    const data = await db.transaction((tx) => closeOpenShift(tx, getCashier(res).id));
+    if (!data) throw shiftNotStarted();
+    return SuccessResponse(res, { message: "Shift closed", data });
 };

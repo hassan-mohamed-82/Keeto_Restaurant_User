@@ -17,6 +17,7 @@ export const FINANCIAL_TRANSACTION_TYPES = [
     "transfer_in",
     "transfer_out",
     "adjustment",
+    "platform_payment",
 ] as const;
 
 /**
@@ -30,7 +31,7 @@ export const financialTransactions = mysqlTable("financial_transactions", {
     // POS (cashiers) that made the movement. NULL for branch-level movements.
     cashierId: char("cashier_id", { length: 36 }),
     financialAccountId: char("financial_account_id", { length: 36 }).notNull(),
-    // Register session; filled once POS sessions exist.
+    // POS session (pos_sessions) that was open on this POS
     sessionId: char("session_id", { length: 36 }),
     type: mysqlEnum("type", FINANCIAL_TRANSACTION_TYPES).notNull(),
     direction: mysqlEnum("direction", ["in", "out"]).notNull(),
@@ -51,6 +52,7 @@ export const financialTransactions = mysqlTable("financial_transactions", {
     reportIdx: index("idx_fin_tx_restaurant_created").on(t.restaurantId, t.createdAt),
     accountIdx: index("idx_fin_tx_account_created").on(t.financialAccountId, t.createdAt),
     cashierIdx: index("idx_fin_tx_cashier").on(t.cashierId),
+    sessionIdx: index("idx_fin_tx_session").on(t.sessionId),
     referenceIdx: index("idx_fin_tx_reference").on(t.referenceType, t.referenceId),
 }));
 

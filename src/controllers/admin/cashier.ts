@@ -1,8 +1,9 @@
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
-import { branches, cashiers, FinancialAccounts, cashierMen } from "../../models/schema";
-import { eq, and, ne } from "drizzle-orm";
+import { posSessions, branches, cashierFinancialAccounts, cashiers, FinancialAccounts, cashierMen } from "../../models/schema";
+import { eq, and, ne, inArray } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
+import { assertPosNotInUse } from "../../helpers/posSession.helper";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest, ConflictError, NotFound } from "../../Errors";
 import { DbTx, hasMovements, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
@@ -62,6 +63,65 @@ const createDrawer = async (tx: DbTx, restaurantId: string, branchId: string, po
     return id;
 };
 
+/**
+ * Replaces the card / wallet / bank accounts of a POS.
+ * The POS's own cash account may be in the list (GET returns it) and is skipped.
+ */
+const setLinkedAccounts = async (
+    tx: DbTx, restaurantId: string, posId: string, branchId: string, drawerId: string, accountIds: unknown
+) => {
+    if (!Array.isArray(accountIds) || accountIds.some((x) => typeof x !== "string" || !x)) {
+        throw new BadRequest("financialAccountIds must be an array of account ids");
+    }
+    const ids = [...new Set(accountIds as string[])].filter((x) => x !== drawerId);
+    const accounts = await lockAccounts(tx, restaurantId, ids);
+
+    for (const account of accounts.values()) {
+        if (account.branchId !== branchId) {
+            throw new BadRequest(`"${account.name}" belongs to another branch`, { financialAccountId: account.id });
+        }
+        if (!account.type) {
+            throw new BadRequest(`Set the type of "${account.name}" first (card, wallet or bank)`, {
+                reason: "ACCOUNT_TYPE_MISSING", financialAccountId: account.id,
+            });
+        }
+        if (account.type === "cash") {
+            throw new ConflictError(`"${account.name}" is a cash account. A POS uses only its own cash account`, {
+                reason: "CASH_ACCOUNT_NOT_SHAREABLE", financialAccountId: account.id,
+            });
+        }
+    }
+
+    await tx.delete(cashierFinancialAccounts).where(eq(cashierFinancialAccounts.cashierId, posId));
+    if (ids.length) {
+        await tx.insert(cashierFinancialAccounts)
+            .values(ids.map((financialAccountId) => ({ cashierId: posId, financialAccountId })));
+        await tx.update(FinancialAccounts).set({ in_POS: true }).where(inArray(FinancialAccounts.id, ids));
+    }
+};
+
+/** Contract keys of each POS: cash, cashAccountId, financialAccountIds */
+const describeAccounts = async (
+    restaurantId: string, rows: { id: string; accountId: string; balance: string | null }[]
+) => {
+    const links = rows.length
+        ? await db.select().from(cashierFinancialAccounts)
+            .where(inArray(cashierFinancialAccounts.cashierId, rows.map((r) => r.id)))
+            .orderBy(cashierFinancialAccounts.createdAt, cashierFinancialAccounts.financialAccountId)
+        : [];
+    const owners = await db.select({ accountId: cashiers.financialAccountId }).from(cashiers)
+        .where(eq(cashiers.restaurantid, restaurantId));
+    return new Map(rows.map((r) => [r.id, {
+        // حساب قديم مشترك بين أكثر من POS: لا يمكن معرفة نصيب كل واحد
+        cash: owners.filter((o) => o.accountId === r.accountId).length > 1 ? null : Number(r.balance ?? 0),
+        cashAccountId: r.accountId,
+        financialAccountIds: [
+            r.accountId,
+            ...links.filter((l) => l.cashierId === r.id).map((l) => l.financialAccountId),
+        ],
+    }]));
+};
+
 // ==========================================
 // Controllers
 // ==========================================
@@ -69,17 +129,19 @@ export const createCashier = async (req: Request, res: Response) => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
     if (!restaurantId) throw new BadRequest("Restaurant context missing");
 
-    const { name, ar_name, status, branchid, cashier_active, financialAccountId, openingBalance } = req.body;
+    const { name, ar_name, status, branchid, cashier_active, financialAccountId, financialAccountIds } = req.body;
+    // cash = الكاش الافتتاحي. openingBalance هو الاسم القديم
+    const openingBalance = req.body.cash ?? req.body.openingBalance;
 
     if (!name || !branchid) {
         throw new BadRequest("Missing required fields: name, branchid");
     }
     const openingCents = openingBalance === undefined || openingBalance === null || openingBalance === ""
         ? 0
-        : toCents(openingBalance, "openingBalance");
-    if (openingCents < 0) throw new BadRequest("openingBalance can't be negative");
+        : toCents(openingBalance, "cash");
+    if (openingCents < 0) throw new BadRequest("cash can't be negative");
     if (openingCents && financialAccountId) {
-        throw new BadRequest("openingBalance is only for a new cash account. Adjust the existing account instead");
+        throw new BadRequest("cash is only for a new cash account. Adjust the existing account instead");
     }
 
     const id = uuidv4();
@@ -100,6 +162,9 @@ export const createCashier = async (req: Request, res: Response) => {
             cashier_active: cashier_active !== undefined ? cashier_active : true,
             financialAccountId: drawerId,
         });
+        if (financialAccountIds !== undefined) {
+            await setLinkedAccounts(tx, restaurantId, id, branchid, drawerId, financialAccountIds);
+        }
 
         if (openingCents) {
             await postLedgerEntry(tx, {
@@ -110,9 +175,10 @@ export const createCashier = async (req: Request, res: Response) => {
         return drawerId;
     });
 
+    const accounts = await describeAccounts(restaurantId, [{ id, accountId, balance: fromCents(openingCents) }]);
     return SuccessResponse(res, {
         message: "Cashier created successfully",
-        data: { id, financialAccountId: accountId },
+        data: { id, name, financialAccountId: accountId, ...accounts.get(id) },
     }, 201);
 };
 
@@ -134,10 +200,14 @@ export const getCashiers = async (req: Request, res: Response) => {
         .innerJoin(FinancialAccounts, eq(cashiers.financialAccountId, FinancialAccounts.id))
         .leftJoin(cashierMen, eq(cashiers.cashierManId, cashierMen.id));
 
+    const accounts = await describeAccounts(restaurantId, allCashiers.map((row) => ({
+        id: row.cashiers.id, accountId: row.financialAccount.id, balance: row.financialAccount.balance,
+    })));
     const formatted = allCashiers.map((row) => ({
         cashiers: row.cashiers,
         FinancialAccounts: row.financialAccount,
         cash_enabled: row.financialAccount.isActive === true,
+        ...accounts.get(row.cashiers.id),
         cashier_man: row.cashierManId
             ? {
                   id: row.cashierManId,
@@ -162,7 +232,17 @@ export const getCashierById = async (req: Request, res: Response) => {
 
     if (!cashier) throw new NotFound("Cashier not found");
 
-    return SuccessResponse(res, { message: "Cashier fetched successfully", data: cashier });
+    const accounts = await describeAccounts(restaurantId, [{
+        id, accountId: cashier.FinancialAccounts.id, balance: cashier.FinancialAccounts.balance,
+    }]);
+    return SuccessResponse(res, {
+        message: "Cashier fetched successfully",
+        data: {
+            ...cashier,
+            cash_enabled: cashier.FinancialAccounts.isActive === true,
+            ...accounts.get(id),
+        },
+    });
 };
 
 export const updateCashier = async (req: Request, res: Response) => {
@@ -170,10 +250,21 @@ export const updateCashier = async (req: Request, res: Response) => {
     if (!restaurantId) throw new BadRequest("Restaurant context missing");
 
     const { id } = req.params;
-    const { name, ar_name, status, branchid, cashier_active, financialAccountId } = req.body;
+    const { name, ar_name, status, branchid, cashier_active, financialAccountId, financialAccountIds, cash } = req.body;
 
     await db.transaction(async (tx) => {
         const existing = await getPos(tx, restaurantId, id);
+
+        // الكاش يتغير بالحركات فقط. إرسال نفس القيمة مقبول لأن فورم التعديل قد يرسلها
+        if (cash !== undefined && cash !== null && cash !== "") {
+            const [drawer] = await tx.select({ balance: FinancialAccounts.balance }).from(FinancialAccounts)
+                .where(eq(FinancialAccounts.id, existing.financialAccountId));
+            if (toCents(cash, "cash") !== toCents(drawer?.balance ?? "0", "balance")) {
+                throw new ConflictError("Cash can't be edited here. Use the balance adjustment with a reason", {
+                    reason: "BALANCE_READ_ONLY", balance: drawer?.balance ?? "0.00",
+                });
+            }
+        }
 
         const updateData: Partial<typeof cashiers.$inferInsert> = {};
         if (name !== undefined) updateData.name = name;
@@ -184,6 +275,9 @@ export const updateCashier = async (req: Request, res: Response) => {
         const branchChanged = branchid !== undefined && branchid !== existing.branchid;
         const accountChanged = !!financialAccountId && financialAccountId !== existing.financialAccountId;
         const targetBranch: string = branchChanged ? branchid : existing.branchid;
+        if (branchChanged || accountChanged || status === "inactive" || cashier_active === false) {
+            await assertPosNotInUse(tx, id);
+        }
 
         if (branchChanged) {
             await assertBranch(tx, restaurantId, branchid);
@@ -213,6 +307,14 @@ export const updateCashier = async (req: Request, res: Response) => {
         if (Object.keys(updateData).length) {
             await tx.update(cashiers).set(updateData).where(eq(cashiers.id, id));
         }
+
+        // حسابات الفرع القديم لا تنتقل مع الـ POS
+        if (financialAccountIds !== undefined || branchChanged) {
+            await setLinkedAccounts(
+                tx, restaurantId, id, targetBranch,
+                updateData.financialAccountId ?? existing.financialAccountId, financialAccountIds ?? []
+            );
+        }
     });
 
     return SuccessResponse(res, { message: "Cashier updated successfully" });
@@ -229,6 +331,7 @@ export const updateCashierCashStatus = async (req: Request, res: Response) => {
 
     const data = await db.transaction(async (tx) => {
         const pos = await getPos(tx, restaurantId, id);
+        if (!enabled) await assertPosNotInUse(tx, id);
         const account = (await lockAccounts(tx, restaurantId, [pos.financialAccountId])).get(pos.financialAccountId)!;
 
         if (account.type && account.type !== "cash") throw new BadRequest("The POS account must be a cash account");
@@ -300,7 +403,8 @@ export const deleteCashier = async (req: Request, res: Response) => {
     await db.transaction(async (tx) => {
         const existing = await getPos(tx, restaurantId, id);
 
-        if (await hasMovements(tx, { cashierId: id })) {
+        const [session] = await tx.select({ id: posSessions.id }).from(posSessions).where(eq(posSessions.cashierId, id)).limit(1);
+        if (session || await hasMovements(tx, { cashierId: id })) {
             throw new ConflictError("This POS has cash movements and can't be deleted. Deactivate it instead", {
                 reason: "POS_HAS_MOVEMENTS",
             });

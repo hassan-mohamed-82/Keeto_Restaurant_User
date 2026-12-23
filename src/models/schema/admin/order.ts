@@ -9,7 +9,8 @@ import {
     int,
     json,
     boolean,
-    index
+    index,
+    foreignKey
 } from "drizzle-orm/mysql-core";
 import { sql, relations } from "drizzle-orm";
 import { restaurants } from "./restaurants";
@@ -21,6 +22,7 @@ import { ORDER_SOURCES } from "../../../types/orderSources";
 import { selectReasons } from "./selectReasons";
 import { deliveryMen } from "./delivery_man";
 import { shippingCompanies } from "./shippingCompany";
+import { groupModules } from "./groupModules";
 
 // ==========================================
 // 1. جدول الطلبات (Orders Table)
@@ -215,11 +217,18 @@ export const orders = mysqlTable("orders", {
     // يستخدمه الـ Cron لمعرفة كم مضى على دخول الأوردر حالته الحالية.
     statusChangedAt: timestamp("status_changed_at"),
 
+    // POS only: outside platform (Talabat...) the order came from. NULL for every other order
+    groupModuleId: char("group_module_id", { length: 36 }),
+    // true = the platform pays the restaurant later (its due switch when the order was created)
+    isPlatformDue: boolean("is_platform_due").notNull().default(false),
+
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
     createdAt: timestamp("created_at").defaultNow(),
 }, (table) => ({
     // يستخدمه الـ Cron للبحث في الأوردرات النشطة حسب وقت دخول الحالة
     statusChangedIdx: index("idx_orders_status_changed").on(table.status, table.statusChangedAt),
+    groupModuleIdx: index("idx_orders_group_module").on(table.groupModuleId, table.createdAt),
+    groupModuleFk: foreignKey({ name: "fk_orders_group_module", columns: [table.groupModuleId], foreignColumns: [groupModules.id] }),
 }));
 
 // ==========================================

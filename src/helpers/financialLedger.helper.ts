@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../models/connection";
-import { cashiers, FinancialAccounts, financialTransactions } from "../models/schema";
+import { cashiers, FinancialAccounts, financialTransactions, posSessions } from "../models/schema";
 import type { FinancialTransactionType } from "../models/schema/admin/financialTransactions";
 import { BadRequest, ConflictError, NotFound } from "../Errors";
 import { fromCents, MAX_CENTS, toCents } from "./money.helper";
@@ -41,6 +41,8 @@ export interface LedgerEntry {
     type: FinancialTransactionType;
     /** POS of the movement. undefined = the POS that owns the account. */
     cashierId?: string | null;
+    /** undefined = the session open on that POS now, if any. */
+    sessionId?: string | null;
     referenceType?: string;
     referenceId?: string;
     note?: string | null;
@@ -68,6 +70,12 @@ export const postLedgerEntry = async (tx: DbTx, entry: LedgerEntry) => {
     const cashierId = entry.cashierId === undefined
         ? await findAccountPos(tx, account.id)
         : entry.cashierId;
+    let sessionId = entry.sessionId ?? null;
+    if (entry.sessionId === undefined && cashierId) {
+        const [open] = await tx.select({ id: posSessions.id }).from(posSessions)
+            .where(eq(posSessions.openCashierId, cashierId)).limit(1);
+        sessionId = open?.id ?? null;
+    }
 
     const id = uuidv4();
     await tx.update(FinancialAccounts).set({ balance: fromCents(after) }).where(eq(FinancialAccounts.id, account.id));
@@ -77,6 +85,7 @@ export const postLedgerEntry = async (tx: DbTx, entry: LedgerEntry) => {
         branchId: account.branchId,
         cashierId,
         financialAccountId: account.id,
+        sessionId,
         type: entry.type,
         direction: entry.cents > 0 ? "in" : "out",
         amount: fromCents(Math.abs(entry.cents)),

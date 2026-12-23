@@ -62,7 +62,7 @@ figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
 .tag{font-size:12.5px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
 .tag.new{border-color:var(--org);color:light-dark(#b34d00,#ffa060)}
 .ep>p{margin:10px 0 0;color:var(--mute);font-size:15px}
-.ep .io{margin-top:12px}
+.ep .io,#admin-cash .io{margin-top:14px}
 .lbl{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--mute);margin:0 0 4px}
 .cp{font:500 12.5px Inter,sans-serif;background:none;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:4px 10px;min-height:30px;cursor:pointer}
 .cp:focus-visible,nav a:focus-visible{outline:2px solid var(--org);outline-offset:2px}
@@ -81,24 +81,24 @@ figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
 <header class="band hero">
 <div class="in">
 <h1>Keeto POS API contract</h1>
-<p class="lead">One API under <code>/api/pos</code> runs takeaway, delivery and dine-in from the cashier's screen. The server prices every order, every order belongs to an open cash-register session, and kitchen tickets print in rounds.</p>
+<p class="lead">One API under <code>/api/pos</code> runs takeaway, delivery and dine-in from the cashier's screen. The server prices every order, every order belongs to an open cash-register session, and kitchen tickets print in rounds. After login the cashier starts a shift; logging out closes it.</p>
 <div class="facts">
-<div><b>v1.0</b>draft for review</div>
-<div><b>48</b>endpoints in 11 groups</div>
+<div><b>v1.1</b>draft for review</div>
+<div><b id="epn">0</b>POS endpoints in 12 groups</div>
 <div><b>3</b>order types, one order model</div>
-<div><b>8</b>new tables, all additive</div>
+<div><b>1</b>shift can hold many sessions</div>
 </div>
 <div class="tracks" aria-label="Order status path for each order type">
 <div class="track"><b>Takeaway</b><div class="steps"><span class="st">cart ⇄ held</span><span class="ar">→</span><span class="st k">paid</span><span class="ar">→</span><span class="st">accepted</span><span class="ar">→</span><span class="st">preparing</span><span class="ar">→</span><span class="st">ready</span><span class="ar">→</span><span class="st">completed</span></div></div>
 <div class="track"><b>Delivery</b><div class="steps"><span class="st">cart ⇄ held</span><span class="ar">→</span><span class="st">accepted</span><span class="ar">→</span><span class="st">preparing</span><span class="ar">→</span><span class="st">ready</span><span class="ar">→</span><span class="st">out_for_delivery</span><span class="ar">→</span><span class="st">delivered</span><span class="ar">→</span><span class="st k">cash collected</span><span class="ar">→</span><span class="st">completed</span></div></div>
 <div class="track"><b>Dine-in</b><div class="steps"><span class="st">open</span><span class="ar">→</span><span class="st">round 1, 2, n</span><span class="ar">→</span><span class="st">billing</span><span class="ar">→</span><span class="st k">paid</span><span class="ar">→</span><span class="st">completed</span></div></div>
-<small>Orange marks where the money moves. A takeaway or delivery cart lives on the server and can be held while the customer waits, then resumed on any terminal. Any status before completed can go to cancelled; completed can go to refunded.</small>
+<small>Orange marks where the money moves. A takeaway or delivery cart lives on the server and can be held while the customer waits, then opened on any terminal. Any status before completed can go to cancelled; completed can go to refunded.</small>
 </div>
 </div>
 </header>
 
 <nav class="scroll" aria-label="Sections">
-<a href="#rules">Conventions</a><a href="#flows">Flows</a><a href="#states">Status rules</a><a href="#reference">Endpoints</a><a href="#admin-cash">Admin cash</a><a href="#models">Models</a><a href="#errors">Errors</a><a href="#events">Realtime</a><a href="#schema">DB changes</a>
+<a href="#rules">Conventions</a><a href="#flows">Flows</a><a href="#states">Status rules</a><a href="#reference">Endpoints</a><a href="#admin-cash">Admin setup</a><a href="#models">Models</a><a href="#errors">Errors</a><a href="#events">Realtime</a><a href="#schema">DB changes</a>
 </nav>
 
 <section id="rules" class="band"><div class="in">
@@ -110,14 +110,16 @@ figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
 <thead><tr><th>Item</th><th>Rule</th></tr></thead>
 <tbody>
 <tr><td>Base URL</td><td><code>{host}/api/pos</code>. Mounted beside the current POS routes.</td></tr>
-<tr><td>Auth</td><td><code>Authorization: Bearer &lt;token&gt;</code> from <code>POST /auth/login</code>. Roles <code>owner, subadmin, branch_manager, staff</code>, as today.</td></tr>
+<tr><td>Auth</td><td><code>Authorization: Bearer &lt;token&gt;</code> from <code>POST /auth/login</code>. The POS routes must also accept the <code>cashier</code> role; today they reject it.</td></tr>
 <tr><td>Language</td><td><code>Accept-Language: ar | en | fr</code>. Names come back translated.</td></tr>
 <tr><td>Idempotency</td><td><code>Idempotency-Key: &lt;uuid&gt;</code>, required on cart checkout, dine-in order create, payments, refunds and cash collection. The same key returns the first result and never charges twice. Stored in <code>orders.idempotency_key</code>, which exists already.</td></tr>
 <tr><td>Device</td><td><code>X-Device-Id</code>, to tie a session to one terminal.</td></tr>
+<tr><td>Session</td><td><code>X-Session-Id</code> says which drawer the money goes to. Needed on cart checkout, dine-in order create, payments, refunds and cash collection when the cashier has more than one open session. With only one open, the server uses it.</td></tr>
 <tr><td>Money</td><td>Decimal strings with 2 places, such as <code>"125.50"</code>. Never floats. Branch currency comes from bootstrap.</td></tr>
 <tr><td>IDs and time</td><td>UUID strings. Timestamps in ISO 8601 UTC; the app shows branch time.</td></tr>
 <tr><td>Scope</td><td><code>restaurantId</code> and <code>branchId</code> come from the token, never from the body.</td></tr>
-<tr><td>Tenders</td><td>POS payments name a <code>financialAccountId</code> (branch accounts with <code>in_POS = true</code>), not a payment method. <code>payment_methods</code> stays for online checkout. For POS orders, <code>orders.payment_method</code> stays empty (it is nullable); POS reports read <code>order_payments</code>.</td></tr>
+<tr><td>Tenders</td><td>POS payments name a <code>financialAccountId</code> linked to the POS of the open session, not a payment method. <code>payment_methods</code> stays for online checkout. For POS orders, <code>orders.payment_method</code> stays empty (it is nullable); POS reports read <code>order_payments</code>.</td></tr>
+<tr><td>Caching</td><td>The backend caches bootstrap and menu data and clears it when an admin changes something. The app always asks the API and stores no copy of its own.</td></tr>
 <tr><td>Pricing</td><td>The server is the source of truth and uses <code>channel = pos</code> prices. Every cart and order change returns fresh totals; the app shows them and never totals by itself.</td></tr>
 </tbody></table></div>
 </div>
@@ -145,7 +147,7 @@ figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
 </div></section>
 
 <section id="flows" class="band"><div class="in">
-<h2>Five flows, all starting from an open session</h2>
+<h2>Six flows from login to logout</h2>
 <p>Solid arrows are API calls from the POS app. Dashed arrows are responses or realtime events. Boxes on a lane are what that side does on its own.</p>
 <div id="seqs"></div>
 </div></section>
@@ -164,35 +166,138 @@ figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
 <div class="tw"><table class="stack">
 <thead><tr><th>Status</th><th>Meaning</th><th>Can go to</th></tr></thead>
 <tbody>
-<tr><td><code>active</code></td><td>Being built, locked to one terminal</td><td>held, converted, abandoned</td></tr>
-<tr><td><code>held</code></td><td>Saved and unlocked; the customer is waiting</td><td>active (resume), abandoned, expired</td></tr>
+<tr><td><code>active</code></td><td>Being built</td><td>held, converted, abandoned</td></tr>
+<tr><td><code>held</code></td><td>Saved; the customer is waiting</td><td>active (on the next change), converted, abandoned, expired</td></tr>
 <tr><td><code>converted</code></td><td>Checked out; <code>orderId</code> is set. Final.</td><td>—</td></tr>
 <tr><td><code>abandoned</code></td><td>Customer left; reason kept. Final.</td><td>—</td></tr>
 <tr><td><code>expired</code></td><td>Held longer than the branch limit (setting <code>heldCartTtlHours</code>, default 12). Final.</td><td>—</td></tr>
 </tbody></table></div>
-<p class="note">An active cart whose terminal is silent for 10 minutes unlocks by itself, so a crashed terminal never traps a cart. Held carts carry over when the session closes; they belong to the branch, not to one cashier.</p>
-<p class="note">A completed takeaway or dine-in order must have <code>paymentStatus = paid</code>. A delivery order paid in cash becomes <code>completed</code> only after <code>collect-cash</code>.</p>
+<p class="note">Carts are not locked. Each cart has a <code>version</code>; if another terminal changed it first, the server answers <code>CART_CHANGED</code> and returns the latest cart. Held carts carry over when the session closes; they belong to the branch, not to one cashier.</p>
+<p class="note">A completed takeaway or dine-in order must have <code>paymentStatus = paid</code>, or <code>due</code> when it came from a platform with due turned on. A delivery order paid in cash becomes <code>completed</code> only after <code>collect-cash</code>.</p>
 </div></section>
 
 <section id="reference" class="band"><div class="in">
 <h2>Endpoint reference</h2>
-<p>Paths are relative to <code>/api/pos</code>. <span class="tag">exists</span> is live today; <span class="tag new">new</span> is to build. Example values are illustrative.</p>
+<p>Paths are relative to <code>/api/pos</code>. <span class="tag">exists</span> is live today; <span class="tag new">change</span> is live but must change; <span class="tag new">new</span> is to build. Example values are illustrative.</p>
 <div class="scroll" style="display:flex;gap:6px;margin:10px 0 4px" id="gl"></div>
 <div id="ref"></div>
 </div></section>
 
 <section id="admin-cash" class="band"><div class="in">
-<h2>Admin: every POS has its own cash account</h2>
-<p>These endpoints are built in the restaurant admin API. Paths are relative to <code>/api/restaurant</code>. The amount is stored only on the POS cash account; branch and restaurant totals are sums of their accounts.</p>
-<div class="tw"><table class="stack"><thead><tr><th>Endpoint</th><th>Body or query</th><th>What it does</th></tr></thead><tbody>
-<tr><td><code>POST /cashiers</code></td><td><code>name, branchid, openingBalance?</code></td><td>Creates the POS and its own cash account. An existing <code>financialAccountId</code> is accepted only if no other POS uses it.</td></tr>
-<tr><td><code>PUT /cashiers/:id/cash-status</code></td><td><code>enabled: true | false</code></td><td>Turns cash on or off for this POS. The balance and history stay.</td></tr>
-<tr><td><code>POST /cashiers/:id/cash-account</code></td><td><code>openingBalance?</code></td><td>Gives an older POS its own account when it shares one. The opening amount moves out of the shared account.</td></tr>
-<tr><td><code>POST /FinancialAccount/transfer</code></td><td><code>fromAccountId, toAccountId, amount, note?</code></td><td>Moves money between accounts, such as POS cash to the branch safe.</td></tr>
-<tr><td><code>POST /FinancialAccount/:id/adjust</code></td><td><code>countedBalance, reason</code></td><td>Sets the balance to the counted cash and records the difference.</td></tr>
-<tr><td><code>GET /FinancialAccount/transactions</code></td><td><code>startDate, endDate, branchId, cashierId, financialAccountId, type, page, limit</code></td><td>Lists ledger movements with POS, branch, account and user names.</td></tr>
-<tr><td><code>GET /report/cash</code></td><td><code>startDate, endDate, branchId, cashierId</code></td><td>Cash by restaurant, branch, POS and account. Balances are current; movements follow the dates.</td></tr>
-</tbody></table></div>
+<h2>Admin setup: what the restaurant prepares before the POS opens</h2>
+<p>Paths are relative to <code>/api/restaurant</code>. Everything in this section is built. Run the four SQL files <code>add_pos_cash_accounts.sql</code>, <code>add_pos_admin_setup.sql</code>, <code>add_cashier_login.sql</code>, <code>add_pos_shifts_sessions.sql</code>, in this order, before starting the new code.</p>
+<h3>1. Cashiers who log in: /cashier-men</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Endpoint</th><th>What it does</th><th>State</th></tr></thead><tbody><tr><td><code>GET, POST /cashier-men</code></td><td>List and create. <code>userName</code> is generated by the server when not sent. The cashier logs in with the phone, <code>userName</code> or email. Phone, <code>userName</code> and email are each unique across all restaurants.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>GET, PUT, DELETE /cashier-men/:id</code></td><td>Read, update, delete.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>PATCH /cashier-men/:id/toggle-status</code></td><td>Switch active or inactive.</td><td><span class="tag">live</span></td></tr></tbody></table></div>
+<div class="grid2 io"><div><div class="lbl"><span>Create body</span><button class="cp" data-c="adm1">Copy</button></div><pre id="adm1"><code>{
+  "name": "Ahmed Ali",
+  "email": "ahmed@example.com",
+  "password": "••••••",
+  "phone": "0100 555 0147",
+  "branchId": "b1…",
+  "status": true
+}</code></pre></div><div><div class="lbl"><span>Response data</span><button class="cp" data-c="adm2">Copy</button></div><pre id="adm2"><code>{
+  "id": "cm2…",
+  "name": "Ahmed Ali",
+  "userName": "ahmed4821",
+  "email": "ahmed@example.com",
+  "phone": "0100 555 0147",
+  "branchId": "b1…",
+  "status": true
+}</code></pre></div></div>
+<h3>2. Shifts: /shifts</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Endpoint</th><th>What it does</th><th>State</th></tr></thead><tbody><tr><td><code>GET, POST /shifts</code></td><td>List and create.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>GET, PUT, DELETE /shifts/:id</code></td><td>Read, update, delete.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>PATCH /shifts/:id/toggle-status</code></td><td>Switch active or inactive.</td><td><span class="tag">live</span></td></tr></tbody></table></div>
+<div class="grid2 io"><div><div class="lbl"><span>Create body</span><button class="cp" data-c="adm3">Copy</button></div><pre id="adm3"><code>{
+  "name": "Morning",
+  "branchId": "b1…",
+  "startTime": "08:00",
+  "endTime": "16:00",
+  "maxStartTime": 30,
+  "status": "active"
+}</code></pre></div><p><code>maxStartTime</code> is how many minutes before <code>startTime</code> a cashier may start this shift: 30, 60 and so on, up to 720. With 08:00 and 30, it can be started from 07:30 until the shift ends. Without it, or with 0, it can be started from 08:00. The older names <code>from</code> and <code>to</code> still work.</p></div>
+<h3>3. POS and its accounts: /cashiers</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Endpoint</th><th>What it does</th><th>State</th></tr></thead><tbody><tr><td><code>POST /cashiers</code></td><td>Creates the POS and its own cash account.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>PUT /cashiers/:id</code></td><td>Updates the POS. <code>financialAccountIds</code> replaces the list of linked accounts.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>GET /cashiers, GET /cashiers/:id</code></td><td>Returns <code>financialAccountIds</code> and <code>cash</code>.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>PUT /cashiers/:id/cash-status</code></td><td><code>{ enabled }</code>. Turns cash on or off. The balance and history stay.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>POST /cashiers/:id/cash-account</code></td><td><code>{ openingBalance? }</code>. Gives an older POS its own account when it shares one.</td><td><span class="tag">live</span></td></tr></tbody></table></div>
+<div class="grid2 io"><div><div class="lbl"><span>Create body</span><button class="cp" data-c="adm4">Copy</button></div><pre id="adm4"><code>{
+  "name": "Front counter",
+  "branchid": "b1…",
+  "cash": 500,
+  "financialAccountIds": [
+    "fa2…",
+    "fa3…"
+  ]
+}</code></pre></div><div><div class="lbl"><span>Response data</span><button class="cp" data-c="adm5">Copy</button></div><pre id="adm5"><code>{
+  "id": "c1…",
+  "name": "Front counter",
+  "cash": 500,
+  "cashAccountId": "fa1…",
+  "financialAccountIds": [
+    "fa1…",
+    "fa2…",
+    "fa3…"
+  ]
+}</code></pre></div></div>
+<p class="note"><code>cash</code> is a number. On create it is the opening cash (it replaces <code>openingBalance</code>). In responses it is the current balance of the POS cash account, so it is never stored twice. It is <code>null</code> while an older POS still shares its cash account. To correct it later, use <code>/FinancialAccount/:id/adjust</code>. In <code>GET /cashiers</code> these keys sit next to the existing <code>cashiers</code> and <code>FinancialAccounts</code> objects. Linked accounts need a type (card, wallet or bank) and must be in the same branch. Card and wallet accounts can be shared by several POS; a cash account belongs to one POS only.</p>
+<h3>4. Modules: Dine In, Takeaway, Delivery</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Endpoint</th><th>What it does</th><th>State</th></tr></thead><tbody><tr><td><code>GET /modules?branchId=</code></td><td>The three modules and their status in this branch. Without <code>branchId</code>: all branches, and the status can also be <code>mixed</code>.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>PUT /modules/:type</code></td><td><code>type</code> is <code>dine_in</code>, <code>takeaway</code> or <code>delivery</code>. Opens or closes it in one branch, or in all branches with <code>allBranches: true</code> instead of <code>branchId</code>.</td><td><span class="tag">live</span></td></tr></tbody></table></div>
+<div class="grid2 io"><div><div class="lbl"><span>PUT body</span><button class="cp" data-c="adm6">Copy</button></div><pre id="adm6"><code>{
+  "branchId": "b1…",
+  "status": "inactive"
+}</code></pre></div><p>A closed module disappears from the POS, and the server refuses new orders of that type with <code>MODULE_INACTIVE</code>. Orders already open can still be finished. The switch is saved in <code>branches.modules</code>, which exists already; at least one module must stay active (<code>LAST_ACTIVE_MODULE</code>).</p></div>
+<h3>5. Platforms such as Talabat: /group-modules</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Endpoint</th><th>What it does</th><th>State</th></tr></thead><tbody><tr><td><code>GET, POST /group-modules</code></td><td>List and create platforms.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>GET, PUT, DELETE /group-modules/:id</code></td><td>Read, update, delete. A platform with orders can only be made inactive.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>GET /group-modules/:id/due</code></td><td>Orders from this platform and what it still owes. Totals cover all time; <code>from, to, page, limit</code> filter only the order list.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>POST /group-modules/:id/payments</code></td><td>Records money received from the platform. This raises <code>totalPaid</code> and the balance of the chosen account. More than the remaining amount returns <code>PAYMENT_EXCEEDS_DUE</code>.</td><td><span class="tag">live</span></td></tr></tbody></table></div>
+<div class="grid2 io"><div><div class="lbl"><span>Create body</span><button class="cp" data-c="adm7">Copy</button></div><pre id="adm7"><code>{
+  "groupName": "Talabat",
+  "percentageType": "increase",
+  "percentage": 15,
+  "icon": "data:image/png;base64,…",
+  "due": true,
+  "status": "active"
+}</code></pre></div><div><div class="lbl"><span>GET /due response data</span><button class="cp" data-c="adm8">Copy</button></div><pre id="adm8"><code>{
+  "groupName": "Talabat",
+  "totalOrders": 48,
+  "totalAmount": "9600.00",
+  "totalPaid": "6000.00",
+  "totalRemaining": "3600.00",
+  "orders": [
+    {
+      "id": "8c1e…",
+      "orderNumber": "A-052",
+      "totalAmount": "218.50",
+      "paymentStatus": "due",
+      "createdAt": "2026-12-14T11:20:00Z"
+    }
+  ]
+}</code></pre></div><div><div class="lbl"><span>POST /payments body</span><button class="cp" data-c="adm9">Copy</button></div><pre id="adm9"><code>{
+  "amount": "6000.00",
+  "financialAccountId": "fa4…",
+  "reference": "TRX-90112",
+  "note": "December, first half"
+}</code></pre></div></div>
+<ul>
+<li>Platforms work with <b>takeaway only</b>.</li>
+<li><b>Price:</b> product price and variation option price go up or down by <code>percentage</code>. Example: 100.00 with <code>increase</code> 15 becomes 115.00. Add-on prices stay the same.</li>
+<li><b>due on:</b> the platform collects from the customer. The order needs no payment at the POS and counts in <code>totalRemaining</code>.</li>
+<li>Platforms belong to the whole restaurant. A user limited to one branch can only see the list. Staff need the new <code>groupModules</code> permission.</li>
+<li><b>due off:</b> the order is paid at the POS like any takeaway order.</li>
+</ul>
+<h3>6. Product: POS, online or both</h3>
+<p>Already in the product API as <code>channel: "pos" | "online" | "all"</code> on create and update. The admin panel only needs to show it as an option.</p>
+<h3>7. Money and reports</h3>
+<div class="tw"><table class="stack"><thead><tr><th>Endpoint</th><th>What it does</th><th>State</th></tr></thead><tbody><tr><td><code>POST /FinancialAccount/transfer</code></td><td><code>{ fromAccountId, toAccountId, amount, note? }</code>. Moves money, such as POS cash to the branch safe.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>POST /FinancialAccount/:id/adjust</code></td><td><code>{ countedBalance, reason }</code>. Sets the balance to the counted cash and records the difference.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>GET /FinancialAccount/transactions</code></td><td>Every movement. Filters: dates, branch, POS, account, type.</td><td><span class="tag">live</span></td></tr>
+<tr><td><code>GET /report/cash</code></td><td>Cash by restaurant, branch, POS and account.</td><td><span class="tag">live</span></td></tr></tbody></table></div>
 <p class="note">Expenses with a financial account now reduce its balance. Editing or deleting one corrects the balance. <code>balance</code> can no longer be edited through <code>PUT /FinancialAccount/:id</code>; a different value returns 409 <code>BALANCE_READ_ONLY</code>.</p>
 </div></section>
 
@@ -221,14 +326,23 @@ figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
 <p>No existing column changes meaning, and online checkout and shared pricing stay untouched. POS gets its own controller and reuses <code>pricing.helper</code> and <code>tax.helper</code> with <code>channel = "pos"</code>.</p>
 <div class="tw"><table class="stack"><thead><tr><th>Table</th><th>Change</th><th>Why</th></tr></thead><tbody id="db"></tbody></table></div>
 <p class="note">Decide before migrating: <code>orders.user_id</code> is NOT NULL today. Either make it nullable for walk-ins, or create a user from the customer phone, as the online guest flow does. The contract works with both; <code>customerId</code> stays optional for takeaway and dine-in.</p>
+<h3>Confirmed</h3>
+<ul>
+<li>When the shift time ends, the cashier gets one socket notice and chooses: continue the same shift as overtime, or close it and start another. No reminder after that, and nothing closes by itself.</li>
+<li><code>percentageType</code> means <code>increase</code> or <code>decrease</code>.</li>
+<li><code>due</code> is an on/off switch on each platform.</li>
+<li>Modules are switched in one branch or in all branches at once.</li>
+<li>POS orders have their own daily number (1, 2, 3…), separate from online orders, and it restarts at the same time as the online one.</li>
+</ul>
 <h3>Build order</h3>
 <div class="tw"><table class="stack"><thead><tr><th>Phase</th><th>Scope</th><th>Endpoint groups</th></tr></thead><tbody>
-<tr><td>1</td><td>Sessions, carts and takeaway</td><td>Auth, Bootstrap, Sessions, Carts (with hold and resume), Orders (list, status), Payments, Printing</td></tr>
+<tr><td>0</td><td>Admin setup (built)</td><td>Cashier men, shifts, modules, platforms, POS with many accounts</td></tr>
+<tr><td>1</td><td>Shift, sessions, carts and takeaway</td><td>Auth, Bootstrap, Shift, Sessions, Carts (with hold), Orders (list, status), Payments, Printing</td></tr>
 <tr><td>2</td><td>Delivery</td><td>Customers, delivery quote, Delivery (assign, collect cash)</td></tr>
 <tr><td>3</td><td>Dine-in</td><td>Tables, rounds (items, send-to-kitchen), move, merge, split, print check</td></tr>
 <tr><td>4</td><td>Control and reports</td><td>Void, manual discount, cancel, refund, X and Z reports, realtime events</td></tr>
 </tbody></table></div>
-<p class="small">Source: drafted from the Keeto_Restaurant_User schema (orders, order_items, hall_tables, captain_orders, cashiers, cashier_men, shifts, printers) as of 14 Dec 2026.</p>
+<p class="small">Source: drafted from the Keeto_Restaurant_User schema (orders, order_items, hall_tables, captain_orders, cashiers, cashier_men, shifts, printers) as of 23 Dec 2026.</p>
 </div></section>
 
 <script>
@@ -238,21 +352,26 @@ const J=o=>esc(JSON.stringify(o,null,2));
 
 /* ---------- sequence diagrams ---------- */
 const flows=[
-{id:'f-shift',t:'Shift: log in, open the drawer, close with a count',lanes:['Cashier app','POS API','Printer'],cap:'No order endpoint works without an open session. Closing compares counted cash with expected cash and prints the Z slip.',m:[
-[0,1,'POST /auth/login'],[1,0,'token, user, branch','r'],
-[0,1,'GET /bootstrap'],[0,1,'GET /menu?updatedSince='],
-[0,1,'GET /sessions/current'],[1,0,'data: null (no session)','r'],
-[0,0,'Cashier counts opening cash','n'],
-[0,1,'POST /sessions/open'],[1,0,'session S-0142 open','r'],
-[0,0,'… take orders all shift …','n'],
+{id:'f-shift',t:'Shift: log in, start the shift with its session, log out',lanes:['Cashier app','POS API','Printer'],cap:'Login only signs the cashier in. Starting the shift is a separate step that also opens the first drawer session, and logout closes the shift. Many cashiers can work the same shift, each with their own sessions and cash. A cashier can have several sessions open at once, each on a different cash point. When the shift time ends the cashier is told once, and chooses to continue the same shift or close it. POST /shifts/close closes the shift without logging out, so another can start. No order endpoint works without an open session.',m:[
+[0,1,'POST /auth/login'],[1,0,'token, user, shift: null','r'],
+[0,1,'GET /bootstrap + GET /menu'],[1,0,'answered from backend cache','r'],
+[0,0,'Chooses the shift','n'],
+[0,0,'Counts opening cash','n'],
+[0,1,'POST /shifts/start'],[1,1,'check time (early start allowed)','n'],[1,0,'shift + session S-0142 open','r'],
+[0,0,'Can open another POS','n'],[0,0,'… takes orders …','n'],
 [0,1,'POST /sessions/:id/cash-movements'],
+[1,1,'shift endTime reached','n'],[1,0,'shift.ended (socket)','r'],
+[0,0,'Close or continue?','n'],
+[0,1,'POST /shifts/continue (if continue)'],[1,0,'same shift, overtime','r'],
 [0,1,'GET /sessions/:id/summary'],[1,0,'expected cash, open orders','r'],
-[0,1,'POST /sessions/:id/close'],[1,0,'difference, print job','r'],
-[0,2,'Z report slip']]},
-{id:'f-take',t:'Takeaway: build the cart, check out with payment, print, call the number',lanes:['Cashier app','POS API','Kitchen printer','Customer'],cap:'The cart is saved on the server from the first item, and each change returns fresh totals. Takeaway is paid before cooking, so checkout and payment go in one call.',m:[
+[0,1,'POST /sessions/:id/close (each one)'],[1,0,'difference, print job','r'],[0,2,'session report'],
+[0,1,'POST /auth/logout'],[1,1,'no open session → close shift','n'],
+[1,0,'shift totals, print job','r'],[0,2,'Z report slip']]},
+{id:'f-take',t:'Takeaway: build the cart, check out with payment, print, call the number',lanes:['Cashier app','POS API','Kitchen printer','Customer'],cap:'A normal takeaway order is two calls: create the cart with its items, then check out with payment. The check can print before payment; the receipt prints after it.',m:[
 [3,0,'Places order at counter','r'],
-[0,1,'POST /carts (takeaway)'],[1,0,'cart H-07, totals 0.00','r'],
-[0,1,'POST /carts/:id/items (each change)'],[1,0,'lines, tax, total','r'],
+[0,1,'POST /carts (takeaway + items)'],[1,0,'cart H-07, tax, total','r'],
+[0,1,'PUT /carts/:id (only if it changes)'],[1,0,'new totals','r'],
+[0,1,'POST /carts/:id/print-check (optional)'],[0,3,'printed check'],
 [0,1,'POST /carts/:id/checkout + payments'],
 [1,1,'reprice, check session, cart → order','n'],
 [1,0,'#A-041 paid, printJobs','r'],
@@ -263,10 +382,9 @@ const flows=[
 [0,1,'PATCH /orders/:id/status completed']]},
 {id:'f-del',t:'Delivery: find the customer, quote the zone, dispatch, collect cash',lanes:['Cashier app','POS API','Kitchen printer','Driver'],cap:'The address decides the zone and the delivery fee. Cash-on-delivery money enters the drawer only when the driver hands it over.',m:[
 [0,1,'GET /customers?phone='],[1,0,'customer + addresses (or empty)','r'],
-[0,1,'POST /customers, POST /customers/:id/addresses'],
+[0,1,'POST /customers (with addresses)'],
 [0,1,'POST /delivery/quote'],[1,0,'zone, deliveryFee, ETA','r'],
-[0,1,'POST /carts (delivery, customer, address)'],
-[0,1,'POST /carts/:id/items'],[1,0,'totals incl. delivery fee','r'],
+[0,1,'POST /carts (customer, address, items)'],[1,0,'totals incl. delivery fee','r'],
 [0,1,'POST /carts/:id/checkout (unpaid, COD)'],[1,0,'#D-112 accepted, printJobs','r'],
 [0,2,'kitchen ticket'],
 [0,1,'PATCH /orders/:id/status ready'],
@@ -275,19 +393,25 @@ const flows=[
 [1,0,'order.updated','r'],
 [3,0,'Returns with cash','r'],
 [0,1,'POST /orders/:id/collect-cash'],[1,0,'paid, completed, drawer +','r']]},
-{id:'f-hold',t:'Hold and resume: the customer steps aside, the next one is served',lanes:['Terminal 1','POS API','Terminal 2','Customer A'],cap:'Holding saves the cart and unlocks it. Any terminal of the branch can resume it; only one terminal can edit an active cart at a time. Prices are checked again on resume.',m:[
-[0,1,'POST /carts + items'],[1,0,'cart H-07 active, locked to T1','r'],
+{id:'f-hold',t:'Hold: the customer steps aside, the next one is served',lanes:['Terminal 1','POS API','Terminal 2','Customer A'],cap:'Holding frees the terminal. Any terminal of the branch can open a held cart and check it out; there is no separate resume call. Prices are checked again when it is opened.',m:[
+[0,1,'POST /carts (items)'],[1,0,'cart H-07 active','r'],
 [3,0,'"Wait, let me ask my friend"','r'],
-[0,1,'POST /carts/:id/hold {label}'],[1,0,'H-07 held, unlocked','r'],
+[0,1,'POST /carts/:id/hold {holdLabel}'],[1,0,'H-07 held','r'],
 [1,2,'cart.updated (held list)','r'],
-[0,0,'Serves customer B with a new cart','n'],
+[0,0,'Serves customer B','n'],
 [3,2,'Comes back to another counter','r'],
-[2,1,'GET /carts?status=held'],[1,2,'H-07 "Blue shirt", 3 items','r'],
-[2,1,'POST /carts/:id/resume'],
-[1,1,'lock to T2, reprice items','n'],
-[1,2,'cart active, priceChanged: false','r'],
-[2,1,'POST /carts/:id/items (adds a drink)'],
+[2,1,'GET /carts/held'],[1,2,'H-07 "Blue shirt", 3 items','r'],
+[2,1,'GET /carts/:id'],[1,2,'cart with current prices','r'],
+[2,1,'PUT /carts/:id (adds a drink)'],[1,1,'held → active','n'],
 [2,1,'POST /carts/:id/checkout + payments'],[1,2,'order #A-044, printJobs','r']]},
+{id:'f-plat',t:'Platform order: takeaway from Talabat, paid later by the platform',lanes:['Cashier app','POS API','Kitchen printer','Admin'],cap:'The platform changes the product and variation prices. With due on, no money enters the drawer; the amount is owed by the platform until the admin records its payment.',m:[
+[3,1,'POST /group-modules (Talabat, +15%, due on)'],
+[0,1,'GET /bootstrap'],[1,0,'groupModules: Talabat','r'],
+[0,1,'POST /carts (takeaway, groupModuleId)'],[1,1,'base price + 15%','n'],[1,0,'platform totals','r'],
+[0,1,'POST /carts/:id/checkout (no payments)'],[1,0,'order accepted, paymentStatus due','r'],
+[0,2,'kitchen ticket'],
+[3,1,'GET /group-modules/:id/due'],[1,3,'totalOrders, totalPaid, totalRemaining','r'],
+[3,1,'POST /group-modules/:id/payments'],[1,3,'totalRemaining goes down','r']]},
 {id:'f-dine',t:'Dine-in: open the table, send rounds, print the check, settle',lanes:['Cashier / captain','POS API','Kitchen printer','Guest table'],cap:'Each send-to-kitchen prints only items not sent before. The table frees itself when the balance hits zero.',m:[
 [0,1,'GET /tables'],[1,0,'table map with states','r'],
 [0,1,'POST /orders (dine_in, tableId, guests)'],[1,0,'order open, table occupied','r'],
@@ -303,7 +427,7 @@ const flows=[
 [1,0,'table.updated','r']]}
 ];
 const seq=f=>{
-const L=f.lanes.length,gap=210,x0=100,W=x0*2+gap*(L-1),rh=36,top=56;
+const L=f.lanes.length,gap=245,x0=100,W=x0*2+gap*(L-1),rh=36,top=56;
 const X=i=>x0+i*gap;const H=top+f.m.length*rh+24;
 let s=`<svg viewBox="0 0 ${W} ${H}" width="${W}" role="img" aria-label="${esc(f.t)}" font-family="Inter,sans-serif" font-size="12.5"><defs><marker id="a${f.id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>`;
 f.lanes.forEach((n,i)=>{s+=`<rect x="${X(i)-78}" y="8" width="156" height="30" rx="6" fill="var(--sky)" /><text x="${X(i)}" y="28" text-anchor="middle" font-weight="600" fill="var(--skyink)">${esc(n)}</text><line x1="${X(i)}" y1="38" x2="${X(i)}" y2="${H-8}" stroke="var(--line)" stroke-width="2"/>`});
@@ -339,44 +463,45 @@ document.getElementById('tt').innerHTML=T.map(r=>`<tr>${r.map((c,i)=>`<td>${i?es
 /* ---------- endpoints ---------- */
 const item={foodId:'f2a9…',quantity:2,variations:[{variationId:'v1…',optionIds:['o3…']}],addons:[{addonId:'ad7…',quantity:1}],noteItemIds:['n4…'],note:'No onion'};
 const totals={subtotal:'230.00',discountAmount:'23.00',serviceCharge:'0.00',deliveryFee:'0.00',taxAmount:'28.98',includedTaxAmount:'0.00',totalAmount:'235.98'};
-const orderObj={id:'8c1e…',orderNumber:'A-041',orderType:'takeaway',orderSource:'pos',status:'accepted',paymentStatus:'paid',sessionId:'s19…',cashierManId:'cm2…',customer:{id:'u77…',name:'Mona Adel',phone:'0100 555 0123'},items:[{id:'oi1…',foodId:'f2a9…',name:'Chicken shawarma',quantity:2,unitPrice:'95.00',lineTotal:'230.00',round:1,sentAt:'2026-12-14T10:02:11Z',voidedQuantity:0}],...totals,paidAmount:'235.98',balance:'0.00',payments:[{id:'p1…',financialAccountId:'fa1…',accountName:'Cash drawer 1',type:'cash',amount:'235.98',tendered:'250.00',change:'14.02'}],createdAt:'2026-12-14T10:02:10Z'};
-const cartObj={id:'ct1…',label:'H-07',status:'active',orderType:'takeaway',lockedBy:{cashierManId:'cm2…',deviceId:'POS-1'},customer:null,addressId:null,couponCode:'WELCOME10',items:[{id:'ci1…',foodId:'f2a9…',name:'Chicken shawarma',quantity:2,unitPrice:'115.00',lineTotal:'230.00',variations:[{variationId:'v1…',optionIds:['o3…']}],addons:[{addonId:'ad7…',quantity:1}],note:'No onion'}],...totals,expiresAt:'2026-12-14T22:00:00Z',updatedAt:'2026-12-14T10:03:40Z'};
+const orderObj={id:'8c1e…',orderNumber:'A-041',dailyOrderNumber:41,orderType:'takeaway',orderSource:'pos',status:'accepted',paymentStatus:'paid',sessionId:'s19…',cashierManId:'cm2…',groupModuleId:null,customer:{id:'u77…',name:'Mona Adel',phone:'0100 555 0123'},items:[{id:'oi1…',foodId:'f2a9…',name:'Chicken shawarma',quantity:2,unitPrice:'115.00',lineTotal:'230.00',round:1,sentAt:'2026-12-14T10:02:11Z',voidedQuantity:0}],...totals,paidAmount:'235.98',balance:'0.00',payments:[{id:'p1…',financialAccountId:'fa1…',accountName:'Cash - Front counter',type:'cash',amount:'235.98',tendered:'250.00',change:'14.02'}],createdAt:'2026-12-14T10:02:10Z'};
+const cartObj={id:'ct1…',label:'H-07',version:1,status:'active',orderType:'takeaway',groupModuleId:null,customer:null,addressId:null,couponCode:'WELCOME10',items:[{id:'ci1…',foodId:'f2a9…',name:'Chicken shawarma',quantity:2,unitPrice:'115.00',lineTotal:'230.00',variations:[{variationId:'v1…',optionIds:['o3…']}],addons:[{addonId:'ad7…',quantity:1}],note:'No onion'}],...totals,expiresAt:'2026-12-14T22:00:00Z',updatedAt:'2026-12-14T10:03:40Z'};
 const pj={printJobs:[{id:'pj1…',printerId:'pr1…',type:'kitchen',round:1},{id:'pj2…',printerId:'pr2…',type:'receipt'}]};
 const G=[
-{id:'g-auth',t:'Auth',d:'Cashier login reuses the unified restrauntadmin account with type cashier.',e:[
-{m:'POST',p:'/auth/login',t:'Log in a cashier',s:'exists',d:'Returns a JWT and the branch the cashier belongs to.',req:{email:'cashier@branch.com',password:'••••••',fcmToken:'fcm…'},res:{token:'eyJhbGci…',user:{id:'ra1…',name:'Ahmed',type:'cashier',restaurantId:'r1…',branchId:'b1…',permissions:['pos.order.void']},restaurant:{name:'Keeto Grill'},branch:{name:'Nasr City',nameAr:'مدينة نصر'}},er:['401 Invalid Credentials','401 account or restaurant inactive']},
-{m:'GET',p:'/auth/me',t:'Current user and open session',s:'new',d:'Used on app start to restore state after a restart.',res:{user:{id:'ra1…',name:'Ahmed',permissions:['…']},currentSessionId:'s19…'}},
-{m:'POST',p:'/auth/logout',t:'Log out',s:'new',d:'Removes the FCM token. Does not close the session.',req:{fcmToken:'fcm…'},res:{message:'Logged out'}}]},
-{id:'g-boot',t:'Bootstrap',d:'Everything the terminal caches at start. Refresh menu with updatedSince for a delta.',e:[
-{m:'GET',p:'/bootstrap',t:'Load branch setup',s:'new',d:'Settings, cash points, the branch financial accounts that show in POS (in_POS = true), printers, shifts, captains, reasons and note groups in one call.',res:{branch:{id:'b1…',name:'Nasr City',currency:'EGP',timezone:'Africa/Cairo'},settings:{taxMode:'exclude',orderTypes:{takeaway:{enabled:true,serviceCharge:null},delivery:{enabled:true,serviceCharge:null},dine_in:{enabled:true,serviceCharge:{type:'percentage',value:'12.00'}}}},cashPoints:[{id:'c1…',name:'Front counter',financialAccountId:'fa1…',inUse:false}],financialAccounts:[{id:'fa1…',name:'Cash drawer 1',type:'cash',imageUrl:null},{id:'fa2…',name:'CIB card machine',type:'card',requiresReference:true},{id:'fa3…',name:'Vodafone Cash',type:'wallet',requiresReference:true}],printers:[{id:'pr1…',name:'Grill',type:'network',ip:'192.168.1.40',port:9100,role:'kitchen',categoryIds:['cat3…']},{id:'pr2…',name:'Counter',role:'receipt'}],shifts:[{id:'sh1…',name:'Morning',from:'08:00:00',to:'16:00:00'}],captains:[{id:'cp1…',name:'Karim',hallIds:['h1…']}],cancelReasons:[{id:'rs1…',title:'Customer changed mind'}],noteGroups:[{id:'ng1…',name:'Spice',items:[{id:'n4…',name:'Extra spicy'}]}]}},
-{m:'GET',p:'/menu',t:'Load POS menu',s:'new',d:'Categories and foods with POS channel prices, variations, add-ons, offers and availability.',q:[['updatedSince','ISO time','Return only changes since then'],['lang','ar|en|fr','Optional, else Accept-Language']],res:{version:'2026-12-14T09:10:00Z',categories:[{id:'cat3…',name:'Grill',sort:1}],foods:[{id:'f2a9…',categoryId:'cat3…',name:'Chicken shawarma',price:'95.00',soldBy:'unit',available:true,variations:[{id:'v1…',name:'Size',required:true,multi:false,options:[{id:'o3…',name:'Large',price:'20.00'}]}],addons:[{id:'ad7…',name:'Extra garlic',price:'10.00'}],noteGroupIds:['ng1…'],offer:null}],deleted:{foodIds:[]}}}]},
-{id:'g-sess',t:'Sessions',d:'A register session is one cashier on one cash point for one shift. Every order and cash movement links to it.',e:[
-{m:'GET',p:'/sessions/current',t:'Get my open session',s:'new',d:'Returns data: null when no session is open.',res:{id:'s19…',number:'S-0142',status:'open',cashPointId:'c1…',shiftId:'sh1…',openingCash:'500.00',openedAt:'2026-12-14T08:01:00Z'}},
-{m:'POST',p:'/sessions/open',t:'Open a session',s:'new',d:'One open session per cashier and per cash point.',req:{cashPointId:'c1…',shiftId:'sh1…',openingCash:'500.00'},res:{id:'s19…',number:'S-0142',status:'open',openingCash:'500.00',openedAt:'2026-12-14T08:01:00Z'},er:['409 SESSION_ALREADY_OPEN','409 CASH_POINT_IN_USE']},
-{m:'POST',p:'/sessions/:id/cash-movements',t:'Cash in or out of the drawer',s:'new',perm:'pos.drawer.cash_movement',d:'For petty cash and expenses. Moves money in or out of the cash point\'s financial account and is written to the financial_transactions ledger with the session id.',req:{type:'out',amount:'150.00',reason:'Bought ice',expenseCategoryId:'ec2…'},res:{id:'cmv1…',type:'out',amount:'150.00',createdAt:'2026-12-14T12:30:00Z'}},
-{m:'GET',p:'/sessions/:id/summary',t:'X report (mid-shift)',s:'new',d:'Live totals. Does not close anything.',res:{openingCash:'500.00',sales:{count:84,gross:'14210.00',discounts:'320.00',serviceCharge:'410.00',tax:'1890.00',net:'16190.00'},byOrderType:[{orderType:'takeaway',count:40,total:'5200.00'},{orderType:'delivery',count:22,total:'4300.00'},{orderType:'dine_in',count:22,total:'6690.00'}],byFinancialAccount:[{financialAccountId:'fa1…',name:'Cash drawer 1',type:'cash',total:'9100.00'},{financialAccountId:'fa2…',name:'CIB card machine',type:'card',total:'7090.00'}],cash:{cashAccountId:'fa1…',opening:'500.00',cashSales:'8880.00',deliveryCashCollected:'220.00',cashIn:'0.00',cashOut:'150.00',refunds:'0.00',expected:'9450.00'},openOrders:3,uncollectedDeliveryCash:'340.00'}},
-{m:'POST',p:'/sessions/:id/close',t:'Close with a cash count',s:'new',perm:'pos.session.close',d:'Compares counted cash with the cash point\'s own financial account (cashiers.financialAccountId). Fails while orders are open unless they are handed to another open session.',req:{countedCash:'9435.00',note:'15 short, checked twice',transferOpenOrdersToSessionId:null},res:{status:'closed',expectedCash:'9450.00',countedCash:'9435.00',difference:'-15.00',closedAt:'2026-12-14T16:05:00Z',printJobs:[{id:'pj9…',type:'z_report'}]},er:['409 OPEN_ORDERS_EXIST','409 UNCOLLECTED_DELIVERY_CASH']}]},
-{id:'g-cust',t:'Customers',d:'Phone-first lookup for delivery, and optional for takeaway and dine-in.',e:[
+{id:'g-auth',t:'Auth',d:'Cashiers log in with one identifier: phone, userName or email. Login does not start the shift; POST /shifts/start does. Logout closes it.',e:[
+{m:'POST',p:'/auth/login',t:'Log in',s:'live',d:'identifier is the phone, the userName or the email; each belongs to one cashier only, across all restaurants. This does not start a shift. shift is null when the cashier has none open; otherwise it is the open shift, and the app continues it.',req:{identifier:'ahmed4821',password:'••••••',fcmToken:'fcm…'},res:{token:'eyJhbGci…',user:{id:'cm2…',name:'Ahmed',userName:'ahmed4821',phone:'0100 555 0147',type:'cashier',permissions:['pos.order.void']},restaurant:{restaurantId:'r1…',name:'Keeto Grill'},branch:{branchId:'b1…',name:'Nasr City',nameAr:'مدينة نصر'},shift:null},er:['401 Invalid Credentials','401 account or restaurant inactive']},
+{m:'GET',p:'/auth/profile',t:'Current user, shift and open sessions',s:'live',d:'Used on app start to restore the screen. When shift.timeEnded is true, show the close or continue dialog: it covers a cashier who was offline when the socket event was sent.',res:{user:{id:'cm2…',name:'Ahmed',userName:'ahmed4821',phone:'01005550147',email:'ahmed@example.com',type:'cashier',permissions:['…']},restaurant:{restaurantId:'r1…',name:'Keeto Grill'},branch:{branchId:'b1…',name:'Nasr City'},shift:{cashierShiftId:'cs8…',shiftId:'sh1…',name:'Morning',status:'open',startedAt:'2026-12-14T06:00:00Z',expectedEndAt:'2026-12-14T14:00:00Z',endedAt:null,timeEnded:false,continued:false,overtimeMinutes:0},openSessions:[{id:'s19…',number:'S-0142',status:'open',cashPointId:'c1…',cashPointName:'Front counter',cashierShiftId:'cs8…',openingCash:'500.00',openedAt:'2026-12-14T06:01:00Z'}]}},
+{m:'POST',p:'/auth/logout',t:'Log out and close the shift',s:'live',d:'Closes the shift if one is open, with the same rules and totals as /shifts/close, and removes the FCM token. The app must delete its token. If no shift was started, shift is null. Order totals and the Z report slip are added with orders and printing.',res:{shift:{cashierShiftId:'cs8…',name:'Morning',status:'closed',endedAt:'2026-12-14T14:10:00Z',overtimeMinutes:10,sessionsCount:2,cashDifference:'-15.00'}},er:['409 SESSION_STILL_OPEN']}]},
+{id:'g-boot',t:'Bootstrap',d:'Branch setup and menu. The backend caches both, so these calls are fast and the app keeps no copy.',e:[
+{m:'GET',p:'/bootstrap',t:'Load branch setup',s:'live',d:'Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart tells whether a shift can be started now. Currency, tax and service charge, printers, captains, cancel reasons and notes are added with orders.',res:{branch:{id:'b1…',name:'Nasr City',timezone:'Africa/Cairo'},settings:{orderTypes:{takeaway:{enabled:true},delivery:{enabled:true},dine_in:{enabled:true}}},cashPoints:[{id:'c1…',name:'Front counter',financialAccountIds:['fa1…','fa2…','fa3…'],inUse:false}],groupModules:[{id:'gm1…',groupName:'Talabat',icon:'https://…/talabat.png',percentageType:'increase',percentage:15,due:true}],financialAccounts:[{id:'fa1…',name:'Cash - Front counter',type:'cash',requiresReference:false},{id:'fa2…',name:'CIB card machine',type:'card',requiresReference:true},{id:'fa3…',name:'Vodafone Cash',type:'wallet',requiresReference:true}],shifts:[{id:'sh1…',name:'Morning',startTime:'08:00',endTime:'16:00',maxStartTime:30,canStart:true}]}},
+{m:'GET',p:'/menu',t:'Load POS menu',s:'new',d:'Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. Ask again when the menu.updated event arrives.',q:[['groupModuleId','uuid','Optional. Prices for this platform'],['lang','ar|en|fr','Optional, else Accept-Language']],res:{version:'2026-12-14T09:10:00Z',categories:[{id:'cat3…',name:'Grill',sort:1}],foods:[{id:'f2a9…',categoryId:'cat3…',name:'Chicken shawarma',price:'95.00',soldBy:'unit',available:true,variations:[{id:'v1…',name:'Size',required:true,multi:false,options:[{id:'o3…',name:'Large',price:'20.00'}]}],addons:[{id:'ad7…',name:'Extra garlic',price:'10.00'}],noteGroupIds:['ng1…'],offer:null}]}}]},
+{id:'g-shift',t:'Shift',d:'Many cashiers can work the same shift. Each one starts it for themselves, has their own sessions and cash, and closes it at logout without affecting the others.',e:[
+{m:'POST',p:'/shifts/start',t:'Start the shift and open the first session',s:'live',d:'The cashier chooses one of the shifts from bootstrap. Allowed from maxStartTime minutes before startTime, until endTime. Starting early does not change the end time. It also opens the drawer session in the same call. cashPointId can be left out when the branch has only one active POS. openingCash is the counted cash; left out, it is the cash the POS holds now. If the session can not open, the shift does not start.',req:{shiftId:'sh1…',cashPointId:'c1…',openingCash:'500.00'},res:{cashierShiftId:'cs8…',shiftId:'sh1…',name:'Morning',status:'open',startedAt:'2026-12-14T06:00:00Z',expectedEndAt:'2026-12-14T14:00:00Z',endedAt:null,timeEnded:false,continued:false,overtimeMinutes:0,session:{id:'s19…',number:'S-0142',status:'open',cashPointId:'c1…',cashPointName:'Front counter',cashierShiftId:'cs8…',openingCash:'500.00',openingDifference:'0.00',openedAt:'2026-12-14T06:00:00Z'}},er:['403 SHIFT_NOT_AVAILABLE','409 SHIFT_ALREADY_STARTED (returns the open shift)','400 CASH_POINT_REQUIRED (lists them)','409 CASH_POINT_IN_USE','409 CASH_POINT_INACTIVE','409 ACCOUNT_SHARED']},
+{m:'POST',p:'/shifts/continue',t:'Continue the same shift (overtime)',s:'live',d:'The answer "Continue" in the shift.ended dialog. The same shift and its sessions stay open, and the extra time is counted in overtimeMinutes. There is no reminder after it. No body.',res:{cashierShiftId:'cs8…',shiftId:'sh1…',name:'Morning',status:'open',startedAt:'2026-12-14T06:00:00Z',expectedEndAt:'2026-12-14T14:00:00Z',endedAt:null,timeEnded:false,continued:true,overtimeMinutes:3},er:['409 SHIFT_NOT_STARTED','409 SHIFT_TIME_NOT_ENDED']},
+{m:'POST',p:'/shifts/close',t:'Close the shift, stay logged in',s:'live',d:'The answer "Close shift" in the dialog. Close every open session first. After it, the cashier can start another shift without logging in again. No body.',res:{cashierShiftId:'cs8…',name:'Morning',status:'closed',endedAt:'2026-12-14T14:10:00Z',overtimeMinutes:10,sessionsCount:2,cashDifference:'-15.00'},er:['409 SHIFT_NOT_STARTED','409 SESSION_STILL_OPEN (lists them)']}]},
+{id:'g-sess',t:'Sessions',d:'A session is one cashier on one cash point (one drawer) with its own cash count. A cashier can have several open at once, each on a different cash point. Two cashiers never share an open drawer, so cash never mixes. Closing a session does not close the shift; logout does.',e:[
+{m:'GET',p:'/sessions/current',t:'Get my open sessions',s:'live',d:'Returns a list. It is empty when no session is open.',res:[{id:'s19…',number:'S-0142',status:'open',cashPointId:'c1…',cashPointName:'Front counter',cashierShiftId:'cs8…',openingCash:'500.00',openedAt:'2026-12-14T08:01:00Z'},{id:'s20…',number:'S-0143',status:'open',cashPointId:'c2…',cashPointName:'Second floor',cashierShiftId:'cs8…',openingCash:'300.00',openedAt:'2026-12-14T10:15:00Z'}]},
+{m:'POST',p:'/sessions/open',t:'Open another session',s:'live',d:'Not needed for the first one: /shifts/start opens it. Use it for a second POS, or after closing a session in the same shift. Belongs to the shift the cashier started. Can be called again while another session is open, with a different cash point. If the counted opening cash differs from the POS account, the difference is saved in openingDifference and in the ledger.',req:{cashPointId:'c1…',openingCash:'500.00'},res:{id:'s19…',number:'S-0142',status:'open',cashPointId:'c1…',cashPointName:'Front counter',cashierShiftId:'cs8…',openingCash:'500.00',openingDifference:'0.00',openedAt:'2026-12-14T06:01:00Z'},er:['409 SHIFT_NOT_STARTED','409 CASH_POINT_IN_USE','409 CASH_POINT_INACTIVE','409 ACCOUNT_SHARED']},
+{m:'POST',p:'/sessions/:id/cash-movements',t:'Cash in or out of the drawer',s:'live',perm:'pos.drawer.cash_movement',d:'Moves money in or out of the POS cash account and is written to the financial_transactions ledger with the session id.',req:{type:'out',amount:'150.00',reason:'Bought ice'},res:{id:'cmv1…',type:'out',amount:'150.00',reason:'Bought ice',cashNow:'350.00'},er:['403 PERMISSION_DENIED','409 SESSION_NOT_OPEN','409 INSUFFICIENT_BALANCE']},
+{m:'GET',p:'/sessions/:id/summary',t:'X report (mid-shift)',s:'live',d:'Live cash totals. Does not close anything. other is what the admin moved on this drawer during the session (expenses, transfers, adjustments). Sales by order type and by account are added with orders.',res:{id:'s19…',number:'S-0142',status:'open',cashPointName:'Front counter',openingCash:'500.00',cash:{cashAccountId:'fa1…',opening:'500.00',openingDifference:'0.00',cashSales:'8880.00',deliveryCashCollected:'220.00',cashIn:'0.00',cashOut:'150.00',refunds:'0.00',other:'0.00',expected:'9450.00'},countedCash:null,difference:null,closedAt:null}},
+{m:'POST',p:'/sessions/:id/close',t:'Close with a cash count',s:'live',d:'Compares the counted cash with the POS cash account and saves the difference in the ledger. The cash stays in the drawer for the next session. The shift stays open. Checks for open orders and uncollected delivery cash are added with orders.',req:{countedCash:'9435.00',note:'15 short, checked twice'},res:{id:'s19…',number:'S-0142',status:'closed',expectedCash:'9450.00',countedCash:'9435.00',difference:'-15.00',note:'15 short, checked twice',closedAt:'2026-12-14T14:05:00Z'},er:['409 SESSION_NOT_OPEN']}]},
+{id:'g-cust',t:'Customers',d:'Phone-first lookup for delivery, and optional for takeaway and dine-in. Create and update take the addresses in the same call.',e:[
 {m:'GET',p:'/customers',t:'Search by phone or name',s:'new',q:[['phone','string','At least 4 digits, prefix match'],['search','string','Name'],['page, limit','int','Default 1, 20']],res:{data:[{id:'u77…',name:'Mona Adel',phone:'0100 555 0123',ordersCount:12,lastOrderAt:'2026-12-01T19:20:00Z',points:340}],pagination:{page:1,limit:20,totalItems:1,totalPages:1}}},
-{m:'POST',p:'/customers',t:'Create a customer',s:'new',d:'409 returns the existing id in details so the app can select it.',req:{name:'Mona Adel',phone:'0100 555 0123'},res:{id:'u77…',name:'Mona Adel',phone:'0100 555 0123'},er:['409 PHONE_EXISTS']},
+{m:'POST',p:'/customers',t:'Create a customer with addresses',s:'new',d:'addresses is optional and can hold several. The server creates each address id and checks the zone. 409 returns the existing customer id in details so the app can select it.',req:{name:'Mona Adel',phone:'0100 555 0123',addresses:[{title:'Home',street:'Abbas El Akkad',number:'12',floor:'3',lat:30.06,lng:31.34,zoneId:'z4…'}]},res:{id:'u77…',name:'Mona Adel',phone:'0100 555 0123',addresses:[{id:'ad1…',title:'Home',street:'Abbas El Akkad',number:'12',floor:'3',lat:30.06,lng:31.34,zoneId:'z4…'}]},er:['409 PHONE_EXISTS','422 OUT_OF_ZONE']},
+{m:'PUT',p:'/customers/:id',t:'Update a customer',s:'new',d:'Send only what changes. An address with an id is updated; one without an id is added. Addresses you leave out stay as they are.',req:{name:'Mona Adel',phone:'0100 555 0124',addresses:[{id:'ad1…',floor:'4'},{title:'Work',street:'Makram Ebeid',number:'40',lat:30.07,lng:31.35,zoneId:'z4…'}]},res:{id:'u77…',name:'Mona Adel',phone:'0100 555 0124',addresses:[{id:'ad1…',title:'Home',floor:'4'},{id:'ad2…',title:'Work'}]},er:['404 customer not found','409 PHONE_EXISTS','422 OUT_OF_ZONE']},
 {m:'GET',p:'/customers/:id/addresses',t:'List saved addresses',s:'new',res:[{id:'ad1…',title:'Home',street:'Abbas El Akkad',number:'12',floor:'3',lat:30.06,lng:31.34,zoneId:'z4…'}]},
-{m:'POST',p:'/customers/:id/addresses',t:'Add an address',s:'new',d:'Same fields as guestAddress in online checkout.',req:{title:'Work',street:'Makram Ebeid',number:'40',floor:'5',apartment:'12',landmark:'Near City Stars',lat:30.07,lng:31.35},res:{id:'ad2…',zoneId:'z4…'}},
 {m:'POST',p:'/delivery/quote',t:'Check zone and delivery fee',s:'new',d:'Reuses the zone helper and restaurant zone delivery fees.',req:{addressId:'ad2…'},res:{deliverable:true,zoneId:'z4…',deliveryFee:'25.00',estimatedMinutes:40},er:['422 OUT_OF_ZONE']}]},
-{id:'g-cart',t:'Carts',d:'Takeaway and delivery carts are saved on the server in pos_carts, separate from the customer app cart. Each change returns the full cart with fresh totals. Hold a cart when the customer steps aside; any terminal of the branch can resume it. One terminal at a time can edit an active cart.',e:[
-{m:'POST',p:'/carts',t:'Start a cart',s:'new',d:'Gets a short daily label (H-07) to call the customer by. Customer and address can be set now or later.',req:{orderType:'takeaway',customerId:null,addressId:null},res:cartObj,er:['409 SESSION_NOT_OPEN']},
-{m:'GET',p:'/carts',t:'List carts',s:'new',d:'The held list every terminal shows. Active carts of other terminals are listed read-only.',q:[['status','csv','active,held (default held)'],['mine','bool','Only carts I created'],['search','string','Label, customer name or phone']],res:{data:[{id:'ct1…',label:'H-07',holdLabel:'Blue shirt',status:'held',orderType:'takeaway',itemsCount:3,totalAmount:'235.98',heldAt:'2026-12-14T10:05:00Z',heldBy:'Ahmed'}],pagination:{page:1,limit:20,totalItems:1,totalPages:1}}},
-{m:'GET',p:'/carts/:id',t:'Cart details',s:'new',res:cartObj},
-{m:'PATCH',p:'/carts/:id',t:'Change cart details',s:'new',d:'Order type, customer, address, coupon or note. Switching to delivery needs an address in the zone; the delivery fee is added.',req:{orderType:'delivery',customerId:'u77…',addressId:'ad2…',couponCode:'WELCOME10',note:'Ring twice'},res:{...cartObj,orderType:'delivery',deliveryFee:'25.00'},er:['409 CART_LOCKED','422 OUT_OF_ZONE','422 COUPON_INVALID']},
-{m:'POST',p:'/carts/:id/items',t:'Add items',s:'new',d:'Priced by the server at POS channel prices. The same food with the same options and note merges into one line.',req:{items:[item]},res:cartObj,er:['409 CART_LOCKED','409 CART_NOT_ACTIVE','422 FOOD_UNAVAILABLE']},
-{m:'PATCH',p:'/carts/:id/items/:itemId',t:'Change an item',s:'new',d:'Quantity, options or note. Quantity 0 removes the line.',req:{quantity:3,note:'No onion'},res:cartObj,er:['409 CART_LOCKED']},
-{m:'DELETE',p:'/carts/:id/items/:itemId',t:'Remove an item',s:'new',d:'Kept in the cart history for audit.',res:cartObj},
-{m:'POST',p:'/carts/:id/hold',t:'Hold the cart',s:'new',d:'Saves and unlocks the cart so the terminal is free for the next customer. The hold label describes the customer.',req:{holdLabel:'Blue shirt',note:'Waiting for a friend'},res:{id:'ct1…',label:'H-07',status:'held',heldAt:'2026-12-14T10:05:00Z'},er:['409 CART_EMPTY','409 CART_LOCKED']},
-{m:'POST',p:'/carts/:id/resume',t:'Resume a held cart',s:'new',d:'Locks the cart to this terminal and reprices every line. priceChanged and warnings tell the cashier what moved.',res:{...cartObj,status:'active',priceChanged:true,warnings:[{itemId:'ci1…',reason:'PRICE_CHANGED',oldUnitPrice:'110.00',newUnitPrice:'115.00'},{itemId:'ci2…',reason:'FOOD_UNAVAILABLE'}]},er:['409 CART_LOCKED (active on another terminal)','409 CART_CONVERTED']},
-{m:'POST',p:'/carts/:id/checkout',t:'Turn the cart into an order',s:'new',d:'Header Idempotency-Key required. Reprices, checks the session, creates the order, sends round 1 to the kitchen and marks the cart converted. Takeaway sends payments here; delivery may be unpaid (cash on delivery).',req:{expectedTotal:'235.98',payments:[{financialAccountId:'fa1…',amount:'235.98',tendered:'250.00'}]},res:{cartId:'ct1…',order:orderObj,change:'14.02',...pj},er:['409 SESSION_NOT_OPEN','409 PRICE_CHANGED (expectedTotal differs)','409 CART_EMPTY','409 CART_CONVERTED','422 OUT_OF_ZONE','422 ACCOUNT_NOT_IN_POS','409 IDEMPOTENCY_CONFLICT']},
-{m:'DELETE',p:'/carts/:id',t:'Abandon a cart',s:'new',d:'The customer left. Marks the cart abandoned with a reason; nothing is deleted.',req:{reason:'Customer left'},res:{id:'ct1…',status:'abandoned'}}]},
+{id:'g-cart',t:'Carts',d:'Takeaway and delivery carts are saved on the server. A normal order is two calls: create the cart with its items, then check out. One PUT covers every change, and each answer returns the full cart with new totals.',e:[
+{m:'POST',p:'/carts',t:'Create a cart with its items',s:'new',d:'Send everything you already know. Only orderType is required. groupModuleId (takeaway only) applies the platform prices.',req:{orderType:'takeaway',groupModuleId:null,customerId:null,addressId:null,couponCode:'WELCOME10',items:[item]},res:cartObj,er:['409 SESSION_NOT_OPEN','409 MODULE_INACTIVE','422 FOOD_UNAVAILABLE','422 COUPON_INVALID','422 OUT_OF_ZONE']},
+{m:'PUT',p:'/carts/:id',t:'Change anything in the cart',s:'new',d:'Add, change or remove items, or set the customer, address, coupon, order type or platform. Fields you leave out stay the same. items, when sent, is the full list: a line with an id is kept or changed, a line without an id is new, and a missing line is removed. Changing a held cart makes it active again.',req:{version:1,items:[{id:'ci1…',quantity:3},{foodId:'f9b2…',quantity:1}]},res:{...cartObj,version:2,items:['… full list …'],totalAmount:'401.40'},er:['409 CART_CHANGED (returns the latest cart)','409 CART_CONVERTED','409 CART_NOT_ACTIVE','422 FOOD_UNAVAILABLE','422 COUPON_INVALID','422 OUT_OF_ZONE']},
+{m:'GET',p:'/carts/held',t:'List held carts',s:'new',d:'All held carts of the branch, newest first. Every terminal sees the same list.',q:[['search','string','Label, customer name or phone'],['page, limit','int','Default 1, 20']],res:{data:[{id:'ct1…',label:'H-07',holdLabel:'Blue shirt',orderType:'takeaway',itemsCount:3,totalAmount:'235.98',heldAt:'2026-12-14T10:05:00Z',heldBy:'Ahmed'}],pagination:{page:1,limit:20,totalItems:1,totalPages:1}}},
+{m:'GET',p:'/carts/:id',t:'Open a cart',s:'new',d:'Used to open a held cart. Prices are checked again, and warnings say what changed.',res:{...cartObj,status:'held',warnings:[{itemId:'ci1…',reason:'PRICE_CHANGED',oldUnitPrice:'110.00',newUnitPrice:'115.00'}]}},
+{m:'POST',p:'/carts/:id/hold',t:'Hold the cart',s:'new',d:'The customer steps aside. holdLabel describes them.',req:{holdLabel:'Blue shirt'},res:{id:'ct1…',label:'H-07',status:'held',heldAt:'2026-12-14T10:05:00Z'},er:['409 CART_EMPTY']},
+{m:'POST',p:'/carts/:id/print-check',t:'Print the check before payment',s:'new',d:'Optional. For takeaway or delivery customers who want to see the bill first. Changes nothing in the cart.',res:{printJobs:[{type:'check',printerId:'pr2…'}]},er:['409 CART_EMPTY']},
+{m:'POST',p:'/carts/:id/checkout',t:'Turn the cart into an order',s:'new',d:'Header Idempotency-Key required. Works on active and held carts. Creates the order, sends it to the kitchen and returns the kitchen ticket and receipt. Takeaway sends payments here. Payments are left out for cash on delivery and for a platform with due on.',req:{expectedTotal:'235.98',payments:[{financialAccountId:'fa1…',amount:'235.98',tendered:'250.00'}]},res:{cartId:'ct1…',order:orderObj,change:'14.02',...pj},er:['409 SESSION_NOT_OPEN','422 SESSION_REQUIRED','409 PRICE_CHANGED (expectedTotal differs)','409 CART_EMPTY','409 CART_CONVERTED','422 PAYMENT_REQUIRED','422 ACCOUNT_NOT_IN_POS','422 OUT_OF_ZONE','409 IDEMPOTENCY_CONFLICT']},
+{m:'DELETE',p:'/carts/:id',t:'Abandon a cart',s:'new',d:'The customer left. The cart is marked abandoned and kept for the record.',req:{reason:'Customer left'},res:{id:'ct1…',status:'abandoned'}}]},
 {id:'g-ord',t:'Orders',d:'One order model for all three types. Takeaway and delivery orders come from cart checkout; dine-in orders are opened here.',e:[
-{m:'POST',p:'/orders',t:'Open a dine-in order',s:'new',d:'Header Idempotency-Key required. Dine-in only: the open order is the table\'s cart. Takeaway and delivery orders are created by POST /carts/:id/checkout. Items are optional here and stay unsent until send-to-kitchen.',req:{orderType:'dine_in',tableId:'t5…',guests:3,captainId:'cp1…',customerId:null,items:[item],note:''},res:{...orderObj,orderNumber:'T-019',orderType:'dine_in',status:'open',paymentStatus:'unpaid',tableId:'t5…',guests:3,paidAmount:'0.00',balance:'235.98',payments:[]},er:['409 SESSION_NOT_OPEN','409 TABLE_OCCUPIED','409 IDEMPOTENCY_CONFLICT']},
-{m:'GET',p:'/orders',t:'List orders',s:'new',d:'Includes online orders for the branch when source=all, so the cashier can accept them.',q:[['status','csv','e.g. accepted,preparing'],['orderType','enum','takeaway|delivery|dine_in'],['source','enum','pos|online|all, default all'],['sessionId','uuid','Orders of one session'],['tableId','uuid',''],['search','string','Order number or phone'],['from, to','date',''],['page, limit','int','Default 1, 20']],res:{data:[{id:'8c1e…',orderNumber:'A-041',orderType:'takeaway',status:'ready',paymentStatus:'paid',totalAmount:'235.98',customerName:'Mona Adel',createdAt:'2026-12-14T10:02:10Z'}],pagination:{page:1,limit:20,totalItems:84,totalPages:5}}},
+{m:'POST',p:'/orders',t:'Open a dine-in order',s:'new',d:'Header Idempotency-Key required. Dine-in only: the open order is the table\'s cart. Takeaway and delivery orders are created by POST /carts/:id/checkout. Items are optional here and stay unsent until send-to-kitchen.',req:{orderType:'dine_in',tableId:'t5…',guests:3,captainId:'cp1…',customerId:null,items:[item],note:''},res:{...orderObj,orderNumber:'T-019',orderType:'dine_in',status:'open',paymentStatus:'unpaid',tableId:'t5…',guests:3,paidAmount:'0.00',balance:'235.98',payments:[]},er:['409 SESSION_NOT_OPEN','422 SESSION_REQUIRED','409 TABLE_OCCUPIED','409 IDEMPOTENCY_CONFLICT']},
+{m:'GET',p:'/orders',t:'List orders',s:'new',d:'Includes online orders for the branch when source=all, so the cashier can accept them.',q:[['status','csv','e.g. accepted,preparing'],['orderType','enum','takeaway|delivery|dine_in'],['source','enum','pos|online|all, default all'],['sessionId','uuid','Orders of one session'],['tableId','uuid',''],['groupModuleId','uuid','Orders of one platform'],['search','string','Order number or phone'],['from, to','date',''],['page, limit','int','Default 1, 20']],res:{data:[{id:'8c1e…',orderNumber:'A-041',orderType:'takeaway',status:'ready',paymentStatus:'paid',totalAmount:'235.98',customerName:'Mona Adel',createdAt:'2026-12-14T10:02:10Z'}],pagination:{page:1,limit:20,totalItems:84,totalPages:5}}},
 {m:'GET',p:'/orders/:id',t:'Order details',s:'new',res:orderObj},
 {m:'POST',p:'/orders/:id/items',t:'Add items (new round)',s:'new',d:'Allowed while the order is open or billing (billing goes back to open). New items stay unsent until send-to-kitchen.',req:{items:[item]},res:{addedItemIds:['oi9…'],...totals}},
 {m:'PATCH',p:'/orders/:id/items/:itemId',t:'Change an unsent item',s:'new',req:{quantity:1,note:'Well done'},res:{id:'oi9…',quantity:1},er:['409 ITEM_ALREADY_SENT (use void)']},
@@ -385,49 +510,51 @@ const G=[
 {m:'PATCH',p:'/orders/:id/status',t:'Move order status',s:'new',d:'Only transitions in the status table are accepted.',req:{status:'ready'},res:{id:'8c1e…',status:'ready'},er:['409 INVALID_TRANSITION','409 NOT_PAID (completed on unpaid order)']},
 {m:'POST',p:'/orders/:id/discount',t:'Manual discount',s:'new',perm:'pos.discount.manual',d:'Before any payment. Replaces a previous manual discount. Max percent from settings.',req:{type:'percentage',value:'10.00',reason:'Regular customer'},res:totals,er:['409 ALREADY_PAID','422 DISCOUNT_LIMIT']},
 {m:'POST',p:'/orders/:id/cancel',t:'Cancel an order',s:'new',perm:'pos.order.cancel',d:'Frees the table. If money was taken, the response says a refund is due.',req:{reasonId:'rs1…',reason:'Customer left'},res:{status:'cancelled',refundDue:'0.00',printJobs:[{type:'void'}]}},
-{m:'POST',p:'/orders/:id/refund',t:'Refund a completed order',s:'new',perm:'pos.order.refund',d:'Header Idempotency-Key required. Full amount or selected items. The refund comes out of the chosen financial account; a cash refund also comes out of the current session drawer.',req:{items:[{orderItemId:'oi1…',quantity:1}],financialAccountId:'fa1…',reason:'Cold food'},res:{refundId:'rf1…',amount:'115.00',paymentStatus:'partially_refunded'}}]},
+{m:'POST',p:'/orders/:id/refund',t:'Refund a completed order',s:'new',perm:'pos.order.refund',d:'Header Idempotency-Key required. Full amount or selected items. The refund comes out of the chosen financial account; a cash refund also comes out of the drawer of the chosen session.',req:{items:[{orderItemId:'oi1…',quantity:1}],financialAccountId:'fa1…',reason:'Cold food'},res:{refundId:'rf1…',amount:'115.00',paymentStatus:'partially_refunded'},er:['409 SESSION_NOT_OPEN','422 SESSION_REQUIRED']}]},
 {id:'g-pay',t:'Payments',d:'Split tender and split checks. The server moves the order when the balance reaches zero.',e:[
-{m:'POST',p:'/orders/:id/payments',t:'Take payment',s:'new',d:'Header Idempotency-Key required. Each payment names a financial account. A cash account may take more than the balance and returns change; card, wallet and bank accounts may not, and need a reference. Each payment adds to its account balance. Pass checkId to pay one check of a split.',req:{checkId:null,payments:[{financialAccountId:'fa1…',amount:'200.00',tendered:'200.00'},{financialAccountId:'fa2…',amount:'35.98',reference:'TRX-88123'}]},res:{paymentStatus:'paid',paidAmount:'235.98',balance:'0.00',change:'0.00',status:'completed',tableFreed:true,printJobs:[{type:'receipt'}]},er:['409 SESSION_NOT_OPEN','422 ACCOUNT_NOT_IN_POS','422 PAYMENT_EXCEEDS_BALANCE','422 REFERENCE_REQUIRED']},
+{m:'POST',p:'/orders/:id/payments',t:'Take payment',s:'new',d:'Header Idempotency-Key required. Each payment names a financial account linked to this POS. A cash account may take more than the balance and returns change; card, wallet and bank accounts may not, and need a reference. Each payment adds to its account balance. Pass checkId to pay one check of a split.',req:{checkId:null,payments:[{financialAccountId:'fa1…',amount:'200.00',tendered:'200.00'},{financialAccountId:'fa2…',amount:'35.98',reference:'TRX-88123'}]},res:{paymentStatus:'paid',paidAmount:'235.98',balance:'0.00',change:'0.00',status:'completed',tableFreed:true,printJobs:[{type:'receipt'}]},er:['409 SESSION_NOT_OPEN','422 SESSION_REQUIRED','422 ACCOUNT_NOT_IN_POS','422 PAYMENT_EXCEEDS_BALANCE','422 REFERENCE_REQUIRED']},
 {m:'POST',p:'/orders/:id/split',t:'Split the bill',s:'new',d:'Equal parts, or by items. Calling again replaces unpaid checks.',req:{mode:'items',checks:[{items:[{orderItemId:'oi1…',quantity:1}]},{items:[{orderItemId:'oi1…',quantity:1},{orderItemId:'oi9…',quantity:1}]}]},res:{checks:[{id:'ck1…',label:'Check 1',total:'128.80',balance:'128.80'},{id:'ck2…',label:'Check 2',total:'312.40',balance:'312.40'}]},er:['422 SPLIT_QUANTITY_MISMATCH','409 ALREADY_PAID']}]},
 {id:'g-tab',t:'Tables',d:'Uses existing halls and hall_tables. Opening a table is POST /orders with orderType dine_in.',e:[
 {m:'GET',p:'/tables',t:'Table map',s:'new',d:'Captains see only their halls.',q:[['hallId','uuid','Optional']],res:{halls:[{id:'h1…',name:'Main hall',tables:[{id:'t5…',number:'T5',capacity:4,state:'occupied',order:{id:'9d2…',orderNumber:'T-019',guests:3,openedAt:'2026-12-14T13:10:00Z',totalAmount:'640.00',captainName:'Karim'}},{id:'t6…',number:'T6',capacity:2,state:'free',order:null}]}]}},
 {m:'POST',p:'/orders/:id/move-table',t:'Move to another table',s:'new',req:{toTableId:'t6…'},res:{tableId:'t6…'},er:['409 TABLE_OCCUPIED']},
 {m:'POST',p:'/orders/:id/merge',t:'Merge tables',s:'new',d:'Items of the source orders move into this one. Sources close as merged and their tables free.',req:{sourceOrderIds:['9d3…']},res:{id:'9d2…',mergedOrderIds:['9d3…'],...totals},er:['409 ALREADY_PAID']},
-{m:'POST',p:'/orders/:id/print-check',t:'Print the check',s:'new',d:'Pre-bill before payment. Moves the order to billing.',res:{status:'billing',printJobs:[{type:'check',printerId:'pr2…'}]}}]},
+{m:'POST',p:'/orders/:id/print-check',t:'Print the check',s:'new',d:'Works for dine-in, takeaway and delivery. A dine-in order moves to billing; other types keep their status.',res:{status:'billing',printJobs:[{type:'check',printerId:'pr2…'}]}}]},
 {id:'g-del',t:'Delivery',d:'Reuses delivery_man and shipping company dispatch.',e:[
 {m:'GET',p:'/delivery-men',t:'Available drivers',s:'new',q:[['available','bool','Only drivers free now']],res:[{id:'dm3…',name:'Hassan',phone:'0111 555 0199',activeOrders:1,cashOnHand:'340.00'}]},
 {m:'POST',p:'/orders/:id/assign',t:'Assign driver or company',s:'new',d:'One of deliveryManId, shippingCompanyId or auto.',req:{deliveryManId:'dm3…'},res:{shippingStatus:'assigned',deliveryManId:'dm3…'},er:['409 INVALID_TRANSITION']},
-{m:'POST',p:'/orders/:id/collect-cash',t:'Collect cash from the driver',s:'new',d:'Header Idempotency-Key required. Sets isCashCollected, adds cash to the current session and completes the order.',req:{amount:'260.00',note:''},res:{isCashCollected:true,cashCollectedAt:'2026-12-14T15:20:00Z',status:'completed'},er:['409 CASH_ALREADY_COLLECTED','422 AMOUNT_MISMATCH (note required)']}]},
+{m:'POST',p:'/orders/:id/collect-cash',t:'Collect cash from the driver',s:'new',d:'Header Idempotency-Key required. Sets isCashCollected, adds cash to the chosen session and completes the order.',req:{amount:'260.00',note:''},res:{isCashCollected:true,cashCollectedAt:'2026-12-14T15:20:00Z',status:'completed'},er:['422 SESSION_REQUIRED','409 CASH_ALREADY_COLLECTED','422 AMOUNT_MISMATCH (note required)']}]},
 {id:'g-print',t:'Printing',d:'The server builds print content; the app sends it to the printer. Reprints use the same call.',e:[
 {m:'GET',p:'/orders/:id/print',t:'Get print jobs',s:'new',q:[['type','enum','receipt|kitchen|check|void'],['round','int','For kitchen reprint']],res:{printJobs:[{printerId:'pr1…',type:'kitchen',copies:1,lines:[{text:'T-019 · Round 2 · T5',bold:true,size:2},{text:'1 x Mixed grill'},{text:'  – Well done'}]}]}}]},
-{id:'g-rep',t:'Reports',d:'X report lives under sessions. The day report sums all sessions of the branch.',e:[
-{m:'GET',p:'/reports/day',t:'Z report for a day',s:'new',perm:'pos.reports.view',q:[['date','YYYY-MM-DD','Branch local date']],res:{date:'2026-12-14',sessions:3,sales:{count:212,net:'41230.00'},byOrderType:[],byFinancialAccount:[],cashDifference:'-15.00',voids:{count:4,amount:'310.00'},refunds:{count:1,amount:'115.00'}}}]}
+{id:'g-rep',t:'Reports',d:'X report lives under sessions. The day report sums all sessions of the branch and shows each cashier with their own cash.',e:[
+{m:'GET',p:'/reports/day',t:'Z report for a day',s:'new',perm:'pos.reports.view',q:[['date','YYYY-MM-DD','Branch local date'],['shiftId','uuid','Optional. Only this shift']],res:{date:'2026-12-14',sessions:3,byCashier:[{cashierManId:'cm2…',name:'Ahmed',shiftName:'Morning',sessions:2,sales:'16190.00',expectedCash:'9750.00',countedCash:'9735.00',cashDifference:'-15.00'},{cashierManId:'cm5…',name:'Sara',shiftName:'Morning',sessions:1,sales:'8400.00',expectedCash:'4200.00',countedCash:'4200.00',cashDifference:'0.00'}],sales:{count:212,net:'41230.00'},byOrderType:[],byFinancialAccount:[],cashDifference:'-15.00',voids:{count:4,amount:'310.00'},refunds:{count:1,amount:'115.00'}}}]}
 ];
+document.getElementById('epn').textContent=G.reduce((a,g)=>a+g.e.length,0);
 document.getElementById('gl').innerHTML=G.map(g=>`<a class="tag" style="text-decoration:none;padding:6px 12px" href="#${g.id}">${esc(g.t)}</a>`).join('');
 let n=0;
 const blk=(lab,o)=>{const id='c'+(n++);return `<div><div class="lbl"><span>${lab}</span><button class="cp" data-c="${id}">Copy</button></div><pre id="${id}"><code>${J(o)}</code></pre></div>`};
-document.getElementById('ref').innerHTML=G.map(g=>`<h3 id="${g.id}">${esc(g.t)}</h3><p class="small" style="font-size:15px">${esc(g.d)}</p>`+g.e.map(e=>`<div class="ep"><div class="eph"><span class="m ${e.m}">${e.m}</span><code>${esc(e.p)}</code><span class="t">${esc(e.t)}</span><span class="tag ${e.s==='new'?'new':''}">${e.s}</span>${e.perm?`<span class="tag">needs ${esc(e.perm)}</span>`:''}</div>${e.d?`<p>${esc(e.d)}</p>`:''}${e.q?`<div class="tw"><table class="q"><thead><tr><th>Query</th><th>Type</th><th>Notes</th></tr></thead><tbody>${e.q.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('')}</tbody></table></div>`:''}<div class="grid2 io">${e.req?blk('Request body',e.req):''}${e.res?blk('Response data',e.res):''}</div>${e.er?`<div class="err">Errors: ${e.er.map(x=>`<code>${esc(x)}</code>`).join(' ')}</div>`:''}</div>`).join('')).join('');
+document.getElementById('ref').innerHTML=G.map(g=>`<h3 id="${g.id}">${esc(g.t)}</h3><p class="small" style="font-size:15px">${esc(g.d)}</p>`+g.e.map(e=>`<div class="ep"><div class="eph"><span class="m ${e.m}">${e.m}</span><code>${esc(e.p)}</code><span class="t">${esc(e.t)}</span><span class="tag ${e.s==='exists'||e.s==='live'?'':'new'}">${e.s}</span>${e.perm?`<span class="tag">needs ${esc(e.perm)}</span>`:''}</div>${e.d?`<p>${esc(e.d)}</p>`:''}${e.q?`<div class="tw"><table class="q"><thead><tr><th>Query</th><th>Type</th><th>Notes</th></tr></thead><tbody>${e.q.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('')}</tbody></table></div>`:''}<div class="grid2 io">${e.req?blk('Request body',e.req):''}${e.res?blk('Response data',e.res):''}</div>${e.er?`<div class="err">Errors: ${e.er.map(x=>`<code>${esc(x)}</code>`).join(' ')}</div>`:''}</div>`).join('')).join('');
 
 /* ---------- models ---------- */
 const M=[
-['Order',[['orderNumber','string','Daily number with type prefix A-, D-, T-'],['orderType','enum','takeaway | delivery | dine_in'],['orderSource','enum','pos for POS orders'],['status','enum','see status rules'],['paymentStatus','enum','unpaid | partial | paid | partially_refunded | refunded'],['sessionId','uuid','register session that created it'],['cashierManId, captainId','uuid','who took it'],['tableId, guests','uuid, int','dine-in only'],['customerId, addressId, zoneId','uuid','delivery required, else optional'],['subtotal … totalAmount','money','server computed'],['paidAmount, balance','money','balance = total − paid'],['items, payments, checks','array','nested objects']]],
+['Order',[['orderNumber','string','Unique order number with type prefix A-, D-, T-'],['dailyOrderNumber','int','1, 2, 3… for POS orders only, separate from online. Restarts daily at the time in restaurant settings'],['orderType','enum','takeaway | delivery | dine_in'],['orderSource','enum','pos for POS orders'],['status','enum','see status rules'],['paymentStatus','enum','unpaid | partial | paid | due | partially_refunded | refunded'],['sessionId','uuid','register session that created it'],['cashierManId, captainId','uuid','who took it'],['tableId, guests','uuid, int','dine-in only'],['groupModuleId','uuid','platform the order came from, takeaway only'],['customerId, addressId, zoneId','uuid','delivery required, else optional'],['subtotal … totalAmount','money','server computed'],['paidAmount, balance','money','balance = total − paid'],['items, payments, checks','array','nested objects']]],
 ['OrderItem',[['foodId, name','uuid, string','name snapshot at order time'],['quantity','int','or weight for sold-by-weight foods'],['unitPrice, lineTotal','money','POS channel price'],['variations, addons, noteItemIds','array','same shape as the request'],['round','int','null until sent'],['sentAt','time','null = not yet in kitchen'],['voidedQuantity, voidReason','int, string','kept for audit']]],
-['Payment',[['financialAccountId','uuid','branch account with in_POS = true, from bootstrap'],['type','enum','cash | card | wallet | bank, copied from the account'],['amount','money','applied to the order'],['tendered, change','money','cash only'],['reference','string','card or wallet transaction id'],['checkId','uuid','when the bill is split'],['sessionId, createdBy','uuid','audit'],['kind','enum','payment | refund']]],
-['RegisterSession',[['number','string','S-0142'],['cashPointId, cashierManId, shiftId','uuid',''],['status','enum','open | closed'],['openingCash, expectedCash, countedCash, difference','money','difference = counted − expected'],['openedAt, closedAt','time',''],['note','string','required when difference ≠ 0']]],
-['PosCart',[['label','string','Daily short label, H-07'],['status','enum','active | held | converted | abandoned | expired'],['orderType','enum','takeaway | delivery'],['lockedBy','object | null','cashier and device editing it; null when held'],['holdLabel, note','string','who is waiting, e.g. Blue shirt'],['customerId, addressId, zoneId, couponCode','uuid, string','optional until checkout'],['items','array','same item shape as orders, server priced'],['subtotal … totalAmount','money','recalculated on every change'],['heldAt, expiresAt','time','expiry only while held'],['orderId','uuid','set when converted']]],
+['Payment',[['financialAccountId','uuid','account linked to the POS of the open session'],['type','enum','cash | card | wallet | bank, copied from the account'],['amount','money','applied to the order'],['tendered, change','money','cash only'],['reference','string','card or wallet transaction id'],['checkId','uuid','when the bill is split'],['sessionId, createdBy','uuid','audit'],['kind','enum','payment | refund']]],
+['RegisterSession',[['number','string','S-0142'],['cashPointId, cashierManId, cashierShiftId','uuid','many sessions can share one cashierShiftId'],['status','enum','open | closed'],['openingCash, expectedCash, countedCash, difference','money','difference = counted − expected'],['openedAt, closedAt','time',''],['note','string','required when difference ≠ 0']]],
+['CashierShift',[['shiftId','uuid','shift set by the admin; many cashiers can share it'],['cashierManId','uuid','one row per cashier'],['expectedEndAt','time','when the shift.ended notice is sent'],['timeEnded, continued, overtimeMinutes','bool, bool, int','timeEnded: show the dialog. continued: the cashier chose overtime'],['startedAt, endedAt','time','set by POST /shifts/start, and by /shifts/close or logout'],['sessions','array','all sessions opened in this shift'],['cashDifference','money','sum of the session differences']]],
+['PosCart',[['label','string','Daily short label, H-07'],['status','enum','active | held | converted | abandoned | expired'],['orderType','enum','takeaway | delivery'],['version','int','goes up on every change; send it with PUT'],['groupModuleId','uuid','platform prices, takeaway only'],['holdLabel, note','string','who is waiting, e.g. Blue shirt'],['customerId, addressId, zoneId, couponCode','uuid, string','optional until checkout'],['items','array','same item shape as orders, server priced'],['subtotal … totalAmount','money','recalculated on every change'],['heldAt, expiresAt','time','expiry only while held'],['orderId','uuid','set when converted']]],
 ['Table (map view)',[['number, capacity','string, int','from hall_tables'],['state','enum','free | occupied | billing | disabled'],['order','object | null','summary of the open order']]],
-['PrintJob',[['printerId','uuid','routed by category for kitchen'],['type','enum','kitchen | receipt | check | void | z_report'],['round','int','kitchen only'],['copies','int',''],['lines','array','text, align, bold, size']]]
+['PrintJob',[['printerId','uuid','routed by category for kitchen'],['type','enum','kitchen | receipt | check | void | session_report | z_report'],['round','int','kitchen only'],['copies','int',''],['lines','array','text, align, bold, size']]]
 ];
 document.getElementById('mods').innerHTML=M.map(([t,f])=>`<div><h3 style="margin-top:6px">${t}</h3><div class="tw"><table class="stack"><thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead><tbody>${f.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('')}</tbody></table></div></div>`).join('');
 
 /* ---------- errors, perms, events, db ---------- */
-const ER=[['409','SESSION_NOT_OPEN','Order, payment or cash call without an open session','Open the session screen'],['409','SESSION_ALREADY_OPEN','Opening a second session','Resume the returned session'],['409','CASH_POINT_IN_USE','Another cashier holds the cash point','Pick another cash point'],['409','OPEN_ORDERS_EXIST','Closing with open orders','List them, or transfer to a session'],['409','UNCOLLECTED_DELIVERY_CASH','Closing while drivers hold cash','Collect, or close with a manager'],['409','CART_LOCKED','Cart is active on another terminal','Show who has it; wait or ask them to hold'],['409','CART_NOT_ACTIVE','Editing a held cart without resuming','Call resume first'],['409','CART_EMPTY','Hold or checkout with no items','Add items or abandon'],['409','CART_CONVERTED','Cart already became an order','Open the returned orderId'],['409','TABLE_OCCUPIED','Opening or moving to a busy table','Refresh the table map'],['409','ITEM_ALREADY_SENT','Editing a sent item','Offer void instead'],['409','NOTHING_TO_SEND','Send with no new items','Ignore'],['409','INVALID_TRANSITION','Status change not allowed','Refresh the order'],['409','NOT_PAID','Completing an unpaid order','Open payment'],['409','ALREADY_PAID','Discount, merge or split after payment','Refund flow instead'],['409','PRICE_CHANGED','expectedTotal differs from the server total at checkout','Show the new total and confirm'],['409','IDEMPOTENCY_CONFLICT','Same key, different body','Generate a new key'],['422','FOOD_UNAVAILABLE','Item off or out of stock','Remove the item'],['422','OUT_OF_ZONE','Address outside delivery zones','Switch to takeaway or another address'],['422','ACCOUNT_NOT_IN_POS','Financial account is inactive, not in_POS or of another branch','Refresh bootstrap'],['422','PAYMENT_EXCEEDS_BALANCE','Non-cash amount over the balance','Lower the amount'],['422','DISCOUNT_LIMIT','Manual discount above the setting','Ask a manager'],['422','AMOUNT_MISMATCH','Collected cash differs from due','Add a note'],['403','PERMISSION_DENIED','Missing POS permission','Ask for a manager login']];
+const ER=[['409','SESSION_NOT_OPEN','Order, payment or cash call without an open session','Open the session screen'],['422','SESSION_REQUIRED','Several sessions are open and X-Session-Id is missing','Ask the cashier which drawer to use'],['409','SHIFT_TIME_NOT_ENDED','Continue called before the shift time ended','Ignore'],['409','CASH_POINT_IN_USE','The cash point already has an open session','Pick another cash point'],['400','CASH_POINT_REQUIRED','Starting a shift without cashPointId when the branch has several POS, or none','Show the returned list'],['409','CASH_POINT_INACTIVE','The cash point was switched off by the admin','Pick another cash point'],['409','ACCOUNT_SHARED','This POS shares its cash account with another POS','Ask the admin to give it its own cash account'],['409','INSUFFICIENT_BALANCE','Cash out is more than the drawer holds','Lower the amount'],['403','CASHIER_NOT_LINKED','An old cashier account that is not in /cashier-men','Ask the admin to create the cashier again'],['409','OPEN_ORDERS_EXIST','Closing with open orders','List them, or transfer to a session'],['409','UNCOLLECTED_DELIVERY_CASH','Closing while drivers hold cash','Collect, or close with a manager'],['403','SHIFT_NOT_AVAILABLE','Shift is inactive, of another branch, or outside its time (more than maxStartTime minutes before startTime, or after endTime)','Choose another shift'],['409','SHIFT_ALREADY_STARTED','The cashier already has an open shift','Continue the returned shift'],['409','SHIFT_NOT_STARTED','Opening a session before starting a shift','Show the start shift screen'],['409','SESSION_STILL_OPEN','Logout while a session is open','Close the session first'],['409','MODULE_INACTIVE','The order type or platform is switched off','Refresh bootstrap'],['409','CART_CHANGED','Another terminal changed the cart first','Show the returned cart and try again'],['409','CART_NOT_ACTIVE','Cart is abandoned or expired','Start a new cart'],['409','PHONE_EXISTS','Another customer already has this phone','Select the returned customer'],['409','CASH_ALREADY_COLLECTED','Collecting the same delivery cash twice','Refresh the order'],['422','REFERENCE_REQUIRED','Card, wallet or bank payment without a reference','Ask for the transaction number'],['422','SPLIT_QUANTITY_MISMATCH','Split items do not add up to the order','Fix the split'],['409','CART_EMPTY','Hold, print or checkout with no items','Add items or abandon'],['409','CART_CONVERTED','Cart already became an order','Open the returned orderId'],['409','TABLE_OCCUPIED','Opening or moving to a busy table','Refresh the table map'],['409','ITEM_ALREADY_SENT','Editing a sent item','Offer void instead'],['409','NOTHING_TO_SEND','Send with no new items','Ignore'],['409','INVALID_TRANSITION','Status change not allowed','Refresh the order'],['409','NOT_PAID','Completing an unpaid order','Open payment'],['409','ALREADY_PAID','Discount, merge or split after payment','Refund flow instead'],['409','PRICE_CHANGED','expectedTotal differs from the server total at checkout','Show the new total and confirm'],['409','IDEMPOTENCY_CONFLICT','Same key, different body','Generate a new key'],['422','FOOD_UNAVAILABLE','Item off or out of stock','Remove the item'],['422','OUT_OF_ZONE','Address outside delivery zones','Switch to takeaway or another address'],['422','PAYMENT_REQUIRED','Takeaway checkout without full payment','Open payment'],['422','COUPON_INVALID','Coupon expired, unknown or not allowed','Remove the coupon'],['422','ACCOUNT_NOT_IN_POS','Financial account is inactive or not linked to this POS','Refresh bootstrap'],['422','PAYMENT_EXCEEDS_BALANCE','Non-cash amount over the balance','Lower the amount'],['422','DISCOUNT_LIMIT','Manual discount above the setting','Ask a manager'],['422','AMOUNT_MISMATCH','Collected cash differs from due','Add a note'],['403','PERMISSION_DENIED','Missing POS permission','Ask for a manager login']];
 document.getElementById('errs').innerHTML=ER.map(r=>`<tr><td>${r[0]}</td><td><code>${r[1]}</code></td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
 const PR=[['pos.order.void','Void a sent item'],['pos.order.cancel','Cancel an order'],['pos.order.refund','Refund'],['pos.discount.manual','Manual discount'],['pos.drawer.cash_movement','Cash in or out'],['pos.session.close','Close a session (cashier closes own by default)'],['pos.reports.view','Day report']];
 document.getElementById('perms').innerHTML=PR.map(r=>`<tr><td><code>${r[0]}</code></td><td>${esc(r[1])}</td></tr>`).join('');
-const EV=[['cart.updated','{ id, label, status, lockedBy }','Cart held, resumed, converted, abandoned or expired; refreshes the held list on every terminal'],['order.created','{ id, orderNumber, orderType, source }','A new order, including online orders waiting to be accepted'],['order.updated','{ id, status, paymentStatus }','Any status or payment change'],['order.assigned','{ id, deliveryManId }','Driver assigned (also FCM to the driver)'],['table.updated','{ tableId, state, orderId }','Table opened, moved, merged, billed or freed'],['kitchen.round','{ orderId, round, printerIds }','Items sent, so a kitchen display can show them'],['menu.updated','{ version }','Price or availability changed; refetch /menu?updatedSince'],['session.closed','{ sessionId }','Log other terminals of that cashier out']];
+const EV=[['shift.ended','{ cashierShiftId, name, expectedEndAt, timeEnded, overtimeMinutes, openSessions }','Built. Shift time ended and the cashier is still open. Sent once, over the socket, to that cashier only. The app shows the dialog: Continue or Close shift'],['cart.updated','{ id, label, status, version }','Cart held, changed, converted, abandoned or expired; refreshes the held list on every terminal'],['order.created','{ id, orderNumber, orderType, source }','A new order, including online orders waiting to be accepted'],['order.updated','{ id, status, paymentStatus }','Any status or payment change'],['order.assigned','{ id, deliveryManId }','Driver assigned (also FCM to the driver)'],['table.updated','{ tableId, state, orderId }','Table opened, moved, merged, billed or freed'],['kitchen.round','{ orderId, round, printerIds }','Items sent, so a kitchen display can show them'],['menu.updated','{ version }','Price, availability, module or platform changed; the backend cache is already cleared, so call /menu or /bootstrap again'],['session.closed','{ sessionId }','Refresh the open sessions on that cashier\'s terminals']];
 document.getElementById('evs').innerHTML=EV.map(r=>`<tr><td><code>${r[0]}</code></td><td><code>${esc(r[1])}</code></td><td>${esc(r[2])}</td></tr>`).join('');
-const DB=[['FinancialAccounts','Add type: cash | card | wallet | bank','POS knows which accounts give change and which need a reference. in_POS and balance exist already'],['pos_carts','New table','Takeaway and delivery carts saved on the server, with hold, lock and expiry. Separate from the customer carts table'],['pos_cart_items','New table','Cart lines with price snapshot; removed lines kept with removed_at for audit'],['register_sessions','New table','Open and close a drawer with counts'],['financial_transactions','New table (built)','Ledger of every balance change: sales, refunds, expenses, cash in and out, handovers, adjustments'],['order_payments','New table with financial_account_id','Split tender, change, references, refunds; each row updates the account balance'],['order_checks','New table','Split bill checks'],['order_events','New table','Audit log: voids, discounts, moves, status changes with user id'],['printer_categories','New table','Route kitchen tickets per category'],['orders','Add session_id, cashier_man_id, captain_id, table_id, guests, payment_status, paid_amount, service_charge, manual discount fields','Link orders to who, where and how paid'],['orders.status','Add open, billing, ready, completed, refunded to the enum','Dine-in and takeaway states; existing values keep their meaning'],['order_items','Add round, sent_at, voided_quantity, void_reason, name snapshot','Rounds and voids']];
+const DB=[['FinancialAccounts','Add type: cash | card | wallet | bank','POS knows which accounts give change and which need a reference. in_POS and balance exist already'],['pos_carts','New table','Takeaway and delivery carts saved on the server, with hold, version and expiry. Separate from the customer carts table'],['pos_cart_items','New table','Cart lines with price snapshot; removed lines kept with removed_at for audit'],['cashier_shifts','New table with expected_end_at, next_reminder_at','One row per cashier per shift: started by POST /shifts/start, closed by logout. A job checks it every minute to send the end notice'],['register_sessions','New table with cashier_shift_id','Open and close a drawer with counts; many per shift'],['cashier_financial_accounts','New table (built): cashier_id, financial_account_id','One POS accepts many accounts. cashiers.financial_account_id stays as its cash account'],['cashier_men','Add email and fcm_token; phone, user_name and email each unique across all restaurants (built)','Login takes one identifier and has no restaurant field, so it must find one cashier'],['cashier_shifts','New table (built)','One row per cashier per worked shift, with end time, continue and overtime'],['pos_sessions','New table (built)','One cashier on one POS drawer: opening cash, expected, counted, difference'],['daily_order_counters','Add type: online | pos (built)','POS orders count on their own, next to the online numbers'],['shifts','Add max_start_time (built)','How long before the start a cashier may start the shift. startTime and endTime map to the existing from and to'],['group_modules','New table (built)','Platforms such as Talabat with their price percentage and due switch'],['group_module_payments','New table (built)','Money received from a platform; gives totalPaid'],['financial_transactions','New table (built)','Ledger of every balance change: sales, refunds, expenses, cash in and out, handovers, adjustments'],['order_payments','New table with financial_account_id','Split tender, change, references, refunds; each row updates the account balance'],['order_checks','New table','Split bill checks'],['order_events','New table','Audit log: voids, discounts, moves, status changes with user id'],['printer_categories','New table','Route kitchen tickets per category'],['orders','Add session_id, cashier_man_id, captain_id, table_id, guests, paid_amount, service_charge, manual discount fields','Link orders to who, where and how paid'],['orders.status','Add open, billing, ready, completed, refunded to the enum','Dine-in and takeaway states; existing values keep their meaning'],['orders','group_module_id, is_platform_due (built)','Platform the order came from, and whether the platform pays later. Both stay empty for online orders'],['orders.payment_status','Add unpaid, partial, partially_refunded, refunded to the enum','The column exists already; current values keep their meaning'],['order_items','Add round, sent_at, voided_quantity, void_reason, name snapshot','Rounds and voids']];
 document.getElementById('db').innerHTML=DB.map(r=>`<tr><td><code>${r[0]}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
 
 document.addEventListener('click',ev=>{const b=ev.target.closest('.cp');if(!b)return;const el=document.getElementById(b.dataset.c);if(!el)return;

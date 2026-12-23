@@ -103,6 +103,7 @@ export type ModuleName =
     | "freeDeliveryOffer"
     | "restaurant_wallet"
     | "financialAccount"
+    | "groupModules"
     | "expense"
     | "expenseCategory"
     | "report"

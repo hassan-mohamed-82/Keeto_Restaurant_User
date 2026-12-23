@@ -59,15 +59,16 @@ import CaptainOrderRouter from "../admin/captainOrders";
 import CashierManRouter from "../admin/cashierMen";
 import HallRouter from "../admin/halls";
 import HallTableRouter from "../admin/hallTables";
+import ShiftsRouter from "../admin/shifts";
+import ServiceModulesRouter from "../admin/serviceModules";
+import GroupModulesRouter from "../admin/groupModules";
 import appDownloadsRouter from "./appDownloads";
 
 const router = Router();
 
 router.use("/auth", authRouter);
-// ضفنا الـ Underscore هنا 👇
 router.use(authenticated, authorizeRoles("owner", "subadmin", "branch_manager", "staff"));
 
-// أضفنا ميدل وير لمسح الكاش تلقائياً عند أي تعديل من الأدمن
 router.use(invalidateCache);
 
 router.use("/restaurantadmin", AdmiRouter);
@@ -115,9 +116,7 @@ router.use("/first-order-discounts", FirstOrderDiscountRouter);
 router.use("/videos", videosRouter);
 router.use("/pushed-notifications", PushedNotificationRouter);
 router.use("/import", BulkImportRouter); // bulk Excel import of subcategories & foods
-
-
-
+router.use("/app-downloads", appDownloadsRouter);
 router.use("/service-fees", ServiceFeesRouter);
 router.use("/tax", TaxRouter);
 router.use("/bundles", BundleRouter);
@@ -128,6 +127,8 @@ router.use("/captain-orders", CaptainOrderRouter);
 router.use("/cashier-men", CashierManRouter);
 router.use("/halls", HallRouter);
 router.use("/hall-tables", HallTableRouter);
-router.use("/app-downloads", appDownloadsRouter);
+router.use("/shifts", ShiftsRouter);
+router.use("/modules", ServiceModulesRouter);
+router.use("/group-modules", GroupModulesRouter);
 
 export default router;

@@ -1,30 +1,15 @@
 import { Router } from "express";
 import { catchAsync } from "../../utils/catchAsync";
 import { validate } from "../../middlewares/validation";
-import { createShiftSchema, updateShiftSchema } from "../../validation/admin/shifts";
-import {
-    createShift,
-    getAllShifts,
-    getShiftById,
-    updateShift,
-    deleteShift,
-    toggleShiftStatus,
-    getBranches,
-} from "../../controllers/pos/shifts";
+import { cashierOnly } from "../../middlewares/cashierAuth";
+import { startShiftSchema } from "../../validation/pos/sessions";
+import { closeShift, continueShift, startShift } from "../../controllers/pos/shifts";
 
+/** The cashier's own shift. Creating and editing shifts is in routes/admin/shifts.ts */
 const router = Router();
 
-router.post("/", validate(createShiftSchema), catchAsync(createShift));
-router.get("/", catchAsync(getAllShifts));
-router.post("/list", catchAsync(getAllShifts));
-router.post("/list-shifts", catchAsync(getAllShifts));
-router.get("/branch/:branch_id", catchAsync(getAllShifts));
-router.post("/branch/:branch_id", catchAsync(getAllShifts));
-router.get("/branches", catchAsync(getBranches));
-router.post("/branches", catchAsync(getBranches));
-router.get("/:id", catchAsync(getShiftById));
-router.put("/:id", validate(updateShiftSchema), catchAsync(updateShift));
-router.patch("/:id/toggle-status", catchAsync(toggleShiftStatus));
-router.delete("/:id", catchAsync(deleteShift));
+router.post("/start", cashierOnly, validate(startShiftSchema), catchAsync(startShift));
+router.post("/continue", cashierOnly, catchAsync(continueShift));
+router.post("/close", cashierOnly, catchAsync(closeShift));
 
 export default router;

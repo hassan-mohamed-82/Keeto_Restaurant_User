@@ -1,19 +1,76 @@
 
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
-import { branches, restaurants, restrauntadmin, rolesadmin, restaurantSchedules } from "../../models/schema";
-import { eq, inArray, and } from "drizzle-orm";
+import { branches, cashierMen, restaurants, restrauntadmin, rolesadmin, restaurantSchedules } from "../../models/schema";
+import { eq, and, ne } from "drizzle-orm";
 import { SuccessResponse } from "../../utils/response";
-import { BadRequest } from "../../Errors/BadRequest";
 import { UnauthorizedError } from "../../Errors";
 import bcrypt from "bcrypt";
 import { generateRestaurantAdminToken } from "../../utils/jwt";
+import { findOpenShift, listOpenSessions, presentShift } from "../../helpers/posSession.helper";
+import { findCashierByIdentifier } from "../../helpers/cashierIdentity.helper";
+import { parseJsonArray } from "../../helpers/localization.helper";
+import { getCashier } from "../../middlewares/cashierAuth";
+import { closeOpenShift } from "./shifts";
 
-export async function login_cashier(req: Request, res: Response) {
-    const { email, password , fcmToken } = req.body;
-    if (!email || !password) {
-        throw new BadRequest("Email and password are required");
+/** Cashiers created from /cashier-men. The shift is not started here. */
+const loginCashierMan = async (res: Response, cashier: typeof cashierMen.$inferSelect, fcmToken?: string | null) => {
+    if (!cashier.status) {
+        throw new UnauthorizedError("Your account is deactivated. Please contact support.");
     }
+    const [[restaurant], [branch]] = await Promise.all([
+        db.select({ name: restaurants.name, status: restaurants.status }).from(restaurants)
+            .where(eq(restaurants.id, cashier.restaurantId)).limit(1),
+        db.select({ name: branches.name, nameAr: branches.nameAr, nameFr: branches.nameFr }).from(branches)
+            .where(eq(branches.id, cashier.branchId)).limit(1),
+    ]);
+    if (!restaurant || restaurant.status === "inactive") {
+        throw new UnauthorizedError("The restaurant business is currently suspended.");
+    }
+
+    if (fcmToken !== undefined) {
+        const token = fcmToken?.trim() || null;
+        // الجهاز الواحد يستقبل إشعارات آخر كاشير سجل دخول عليه فقط
+        if (token) {
+            await db.update(cashierMen).set({ fcmToken: null })
+                .where(and(eq(cashierMen.fcmToken, token), ne(cashierMen.id, cashier.id)));
+        }
+        await db.update(cashierMen).set({ fcmToken: token }).where(eq(cashierMen.id, cashier.id));
+    }
+
+    const openShift = await findOpenShift(db, cashier.id);
+    const name = cashier.name || cashier.userName;
+    return SuccessResponse(res, {
+        message: "Cashier logged in successfully",
+        token: generateRestaurantAdminToken({
+            id: cashier.id, name, type: "cashier", restaurantId: cashier.restaurantId, branchId: cashier.branchId,
+        }),
+        user: {
+            id: cashier.id,
+            name,
+            userName: cashier.userName,
+            phone: cashier.phone,
+            email: cashier.email,
+            image: cashier.image,
+            type: "cashier",
+            permissions: parseJsonArray(cashier.roles),
+        },
+        restaurant: { restaurantId: cashier.restaurantId, name: restaurant.name },
+        branch: { branchId: cashier.branchId, ...branch },
+        shift: openShift ? presentShift(openShift) : null,
+    }, 200);
+};
+
+// POST /api/pos/auth/login  { identifier: phone | userName | email, password, fcmToken? }
+export async function login_cashier(req: Request, res: Response) {
+    const { identifier, password, fcmToken } = req.body;
+
+    const cashier = await findCashierByIdentifier(identifier);
+    if (cashier && await bcrypt.compare(password, cashier.password)) {
+        return loginCashierMan(res, cashier, fcmToken);
+    }
+
+    // الحسابات القديمة من نوع cashier في restrauntadmin تدخل بالإيميل كما كانت
 
     // ====================================================
     // 1. البحث في جدول الحسابات الموحد (restrauntadmin)
@@ -21,7 +78,7 @@ export async function login_cashier(req: Request, res: Response) {
     const [user] = await db
         .select()
         .from(restrauntadmin)
-        .where(and(eq(restrauntadmin.email, email.trim().toLowerCase()),
+        .where(and(eq(restrauntadmin.email, identifier.toLowerCase()),
         eq(restrauntadmin.type, "cashier")))
         .limit(1);
 
@@ -150,3 +207,40 @@ export async function login_cashier(req: Request, res: Response) {
         schedules
     }, 200);
 }
+
+// POST /auth/logout — يقفل الوردية المفتوحة إن وجدت
+export const logoutCashier = async (_req: Request, res: Response) => {
+    const cashier = getCashier(res);
+    const shift = await db.transaction(async (tx) => {
+        const closed = await closeOpenShift(tx, cashier.id);
+        await tx.update(cashierMen).set({ fcmToken: null }).where(eq(cashierMen.id, cashier.id));
+        return closed;
+    });
+    return SuccessResponse(res, { message: shift ? "Logged out, shift closed" : "Logged out", data: { shift } });
+};
+
+// GET /auth/profile
+export const getCashierProfile = async (_req: Request, res: Response) => {
+    const cashier = getCashier(res);
+    const [[restaurant], [branch], shift, openSessions] = await Promise.all([
+        db.select({ name: restaurants.name }).from(restaurants).where(eq(restaurants.id, cashier.restaurantId)).limit(1),
+        db.select({ name: branches.name, nameAr: branches.nameAr, nameFr: branches.nameFr }).from(branches)
+            .where(eq(branches.id, cashier.branchId)).limit(1),
+        findOpenShift(db, cashier.id),
+        listOpenSessions(db, cashier.id),
+    ]);
+    return SuccessResponse(res, {
+        message: "Profile fetched successfully",
+        data: {
+            user: {
+                id: cashier.id, name: cashier.name || cashier.userName, userName: cashier.userName,
+                phone: cashier.phone, email: cashier.email, image: cashier.image,
+                type: "cashier", permissions: parseJsonArray(cashier.roles),
+            },
+            restaurant: { restaurantId: cashier.restaurantId, name: restaurant?.name },
+            branch: { branchId: cashier.branchId, ...branch },
+            shift: shift ? presentShift(shift) : null,
+            openSessions,
+        },
+    });
+};

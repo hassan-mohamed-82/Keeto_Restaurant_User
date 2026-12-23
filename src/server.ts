@@ -18,6 +18,7 @@ import swaggerFile from './swagger-output.json';
 import { initNotificationCleanupCron } from "./services/initNotificationCleanupCron";
 import { initAutoDeliverCron } from "./services/autoDeliverCron";
 import { initWeightRequestCron } from "./services/weightRequestCron";
+import { initShiftEndCron } from "./services/shiftEndCron";
 import { initSocket } from "./services/socket/socketService";
 // import { initAbandonedCartCron } from "./services/abandonedCartCron";
 
@@ -30,6 +31,7 @@ initOrderNotificationCron();
 initOrderDelayAlertCron();
 initNotificationCleanupCron();
 initAutoDeliverCron();
+initShiftEndCron();
 // initWeightRequestCron();
 // initAbandonedCartCron();
 
