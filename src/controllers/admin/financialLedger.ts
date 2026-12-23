@@ -1,7 +1,4 @@
 import { Request, Response } from "express";
-import dayjs from "dayjs";
-import utc from "dayjs/plugin/utc";
-import timezone from "dayjs/plugin/timezone";
 import { and, count, desc, eq, gte, lte, SQL, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
@@ -9,13 +6,10 @@ import { branches, cashiers, FinancialAccounts, financialTransactions, restauran
 import type { FinancialTransactionType } from "../../models/schema/admin/financialTransactions";
 import { BadRequest, ForbiddenError, NotFound, UnauthorizedError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
+import { parseFilterDate } from "../../utils/filterDate";
 import { FinancialAccount, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
 import { fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
 import { buildCashReport } from "../../helpers/cashReport.helper";
-
-dayjs.extend(utc);
-dayjs.extend(timezone);
-const TIMEZONE = "Africa/Cairo";
 
 const getRestaurantId = (req: Request): string => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
@@ -45,15 +39,12 @@ const assertAccountBranch = (req: Request, account: FinancialAccount) => {
 
 const periodConditions = (req: Request): SQL[] => {
     const { startDate, endDate } = req.query as Record<string, string | undefined>;
-    const parse = (value: string, field: string) => {
-        const date = dayjs.tz(value, TIMEZONE);
-        if (!date.isValid() || date.format("YYYY-MM-DD") !== value) throw new BadRequest(`${field} is not a valid date`);
-        return date;
-    };
+    const start = startDate ? parseFilterDate(startDate, "start") : undefined;
+    const end = endDate ? parseFilterDate(endDate, "end") : undefined;
+    if (start && end && start > end) throw new BadRequest("startDate must be before endDate");
     const conditions: SQL[] = [];
-    if (startDate) conditions.push(gte(financialTransactions.createdAt, parse(startDate, "startDate").startOf("day").toDate()));
-    if (endDate) conditions.push(lte(financialTransactions.createdAt, parse(endDate, "endDate").endOf("day").toDate()));
-    if (startDate && endDate && startDate > endDate) throw new BadRequest("startDate must be before endDate");
+    if (start) conditions.push(gte(financialTransactions.createdAt, start));
+    if (end) conditions.push(lte(financialTransactions.createdAt, end));
     return conditions;
 };
 

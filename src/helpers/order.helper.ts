@@ -7,6 +7,7 @@ import { orders, restaurantSettings, restaurantSchedules, paymentMethods, coupon
 import { eq, gte, lte, sql, or, and, isNull, isNotNull, gt, like, inArray } from "drizzle-orm";
 import { BadRequest } from "../Errors/BadRequest";
 import { ForbiddenError } from "../Errors/forbiddenError";
+import { parseFilterDate, toCairoDay } from "../utils/filterDate";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -141,26 +142,14 @@ export const buildOrderDateConditions = async (
         req.query?.to_date
     ) as string | undefined;
 
-    let startDate: Date;
-    let endDate: Date | undefined;
-
     // 0. إذا لم يكن للمستخدم صلاحية filter، يُسمح فقط بتاريخ اليوم الحالي / الشيفت الحالي، وأي تاريخ آخر يُرفض بـ 403
     if (!hasFilterPermission && (rawStartDate || rawEndDate)) {
         const todayCairoStr = dayjs().tz(TIMEZONE).format("YYYY-MM-DD");
         const shiftStart = await getRestaurantShiftStartTime(restaurantId);
         const shiftStartDayStr = dayjs(shiftStart).tz(TIMEZONE).format("YYYY-MM-DD");
 
-        const parseToCairoDay = (val?: string): string | null => {
-            if (!val) return null;
-            if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-                return val;
-            }
-            const d = dayjs(val);
-            return d.isValid() ? d.tz(TIMEZONE).format("YYYY-MM-DD") : null;
-        };
-
-        const startDayStr = parseToCairoDay(rawStartDate);
-        const endDayStr = parseToCairoDay(rawEndDate);
+        const startDayStr = rawStartDate ? toCairoDay(parseFilterDate(rawStartDate, "start")) : null;
+        const endDayStr = rawEndDate ? toCairoDay(parseFilterDate(rawEndDate, "end")) : null;
 
         const isStartValid = !startDayStr || startDayStr === todayCairoStr || startDayStr === shiftStartDayStr;
         const isEndValid = !endDayStr || endDayStr === todayCairoStr || endDayStr === shiftStartDayStr;
@@ -172,44 +161,13 @@ export const buildOrderDateConditions = async (
         }
     }
 
-    // 1. معالجة تاريخ البداية
-    if (rawStartDate) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(rawStartDate)) {
-            // YYYY-MM-DD يحول لبداية اليوم بتوقيت القاهرة
-            startDate = dayjs.tz(rawStartDate, TIMEZONE).startOf("day").toDate();
-        } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(rawStartDate)) {
-            // datetime مع توقيت (ISO 8601): لو فيه offset (Z أو +HH:MM) يتعامل dayjs معه تلقائيًا
-            // لو بدون offset يُعامَل كتوقيت القاهرة
-            const hasOffset = /[Z+\-]\d*:\d*$|Z$/.test(rawStartDate);
-            startDate = hasOffset
-                ? dayjs(rawStartDate).toDate()
-                : dayjs.tz(rawStartDate, TIMEZONE).toDate();
-        } else {
-            const parsed = dayjs(rawStartDate);
-            if (!parsed.isValid()) throw new BadRequest("startDate format is invalid. Use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss");
-            startDate = parsed.toDate();
-        }
-    } else {
-        startDate = await getRestaurantShiftStartTime(restaurantId);
-    }
+    // 1. تاريخ البداية: يوم فقط أو يوم + وقت، والافتراضي بداية الشيفت الحالي
+    const startDate = rawStartDate
+        ? parseFilterDate(rawStartDate, "start")
+        : await getRestaurantShiftStartTime(restaurantId);
 
-    // 2. معالجة تاريخ النهاية
-    if (rawEndDate) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(rawEndDate)) {
-            // YYYY-MM-DD يحول لنهاية اليوم بتوقيت القاهرة (23:59:59)
-            endDate = dayjs.tz(rawEndDate, TIMEZONE).endOf("day").toDate();
-        } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(rawEndDate)) {
-            // datetime مع توقيت (ISO 8601)
-            const hasOffset = /[Z+\-]\d*:\d*$|Z$/.test(rawEndDate);
-            endDate = hasOffset
-                ? dayjs(rawEndDate).toDate()
-                : dayjs.tz(rawEndDate, TIMEZONE).toDate();
-        } else {
-            const parsed = dayjs(rawEndDate);
-            if (!parsed.isValid()) throw new BadRequest("endDate format is invalid. Use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss");
-            endDate = parsed.toDate();
-        }
-    }
+    // 2. تاريخ النهاية: يوم فقط (لآخر اليوم) أو يوم + وقت
+    const endDate = rawEndDate ? parseFilterDate(rawEndDate, "end") : undefined;
 
     // 3. التحقق من صحة المدخلات (فحص خطأ startDate > endDate)
     if (startDate && endDate && startDate > endDate) {
@@ -824,37 +782,4 @@ export const getRedeemPointsSummary = async (
         redeemPointsCost: cost.toFixed(2),
         redeemPointsUsed: points,
     };
-};
-
-// ==========================================
-// Helper: قراءة تاريخ فلتر (startDate / endDate) بتوقيت القاهرة
-// ==========================================
-/**
- * Parses a filter date the way the orders filter does:
- *   "2026-12-01"                 → start / end of that day in Cairo (or that day at `time` = "HH:mm[:ss]")
- *   "2026-12-01T13:55[:ss]"      → that moment in Cairo (no offset sent)
- *   "2026-12-01T11:55:00Z" / "+02:00" → that exact moment
- * Throws BadRequest for anything else, instead of silently ignoring the filter.
- */
-export const parseFilterDate = (raw: string, edge: "start" | "end", time?: string, field = edge === "start" ? "startDate" : "endDate"): Date => {
-    const value = String(raw).trim().replace(" ", "T");
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        if (time && /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(time).trim())) {
-            const [h, m, s = edge === "start" ? "00" : "59"] = String(time).trim().split(":");
-            const d = dayjs.tz(`${value}T${h.padStart(2, "0")}:${m}:${s}`, TIMEZONE);
-            return (edge === "end" ? d.millisecond(999) : d).toDate();
-        }
-        const day = dayjs.tz(value, TIMEZONE);
-        return (edge === "start" ? day.startOf("day") : day.endOf("day")).toDate();
-    }
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(value)) {
-        const d = dayjs.tz(value, TIMEZONE);
-        // "13:55" without seconds → the whole minute is included at the end
-        return (edge === "end" && value.length === 16 ? d.second(59).millisecond(999) : d).toDate();
-    }
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(value)) {
-        const d = dayjs(value);
-        if (d.isValid()) return d.toDate();
-    }
-    throw new BadRequest(`${field} format is invalid. Use YYYY-MM-DD or YYYY-MM-DDTHH:mm`);
 };

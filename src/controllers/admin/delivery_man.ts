@@ -8,6 +8,7 @@ import { NotFound } from "../../Errors/NotFound";
 import { v4 as uuidv4 } from "uuid";
 import bcrypt from "bcrypt";
 import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
+import { parseFilterDate } from "../../utils/filterDate";
 import { sendPushNotification } from "../../utils/notifications";
 
 export const createDeliveryMan = async (req: Request, res: Response) => {
@@ -625,11 +626,10 @@ export const getDeliveryOrders = async (req: Request, res: Response) => {
     }
 
     if (startDate) {
-        conditions.push(gte(orders.createdAt, new Date(startDate)));
+        conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     }
     if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
 
@@ -908,11 +908,10 @@ export const getDeliveryCashOrders = async (req: Request, res: Response) => {
     }
 
     if (startDate) {
-        conditions.push(gte(orders.createdAt, new Date(startDate)));
+        conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     }
     if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
 

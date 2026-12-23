@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { parseFilterDate } from "../../utils/filterDate";
 import { db } from "../../models/connection";
 import {
     restaurantWallets,
@@ -119,17 +120,8 @@ export const getMyWallet = async (req: Request, res: Response) => {
 
     const { startDate, endDate } = req.query as { startDate?: string; endDate?: string };
 
-    let start: Date | undefined;
-    let end: Date | undefined;
-
-    if (startDate) {
-        start = new Date(`${startDate}T00:00:00`);
-        if (isNaN(start.getTime())) throw new BadRequest("Invalid startDate");
-    }
-    if (endDate) {
-        end = new Date(`${endDate}T23:59:59.999`); // لحد آخر لحظة في اليوم
-        if (isNaN(end.getTime())) throw new BadRequest("Invalid endDate");
-    }
+    const start = startDate ? parseFilterDate(startDate, "start") : undefined;
+    const end = endDate ? parseFilterDate(endDate, "end") : undefined;
     if (start && end && start > end) {
         throw new BadRequest("startDate must be before endDate");
     }

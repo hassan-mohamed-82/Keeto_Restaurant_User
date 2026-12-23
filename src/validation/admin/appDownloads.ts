@@ -1,10 +1,8 @@
 import { z } from "zod";
+import { filterDateString, parseFilterDate, toCairoDay } from "../../utils/filterDate";
 
-const dateString = z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD")
-    .refine((v) => !isNaN(Date.parse(v)), "Invalid date");
+// Downloads are stored per day, so a time is accepted but only its (Cairo) day is used
+const dateString = filterDateString.transform((v) => toCairoDay(parseFilterDate(v, "start")));
 
 const optionalDate = z.preprocess((v) => (v === "" ? undefined : v), dateString.optional());
 

@@ -31,6 +31,7 @@ import fs from "fs";
 import { invoices } from "../../models/schema/admin/invoices";
 import { SuccessResponse } from "../../utils/response";
 import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
+import { cairoDayEdge, parseFilterDate } from "../../utils/filterDate";
 import { activeFoodCondition } from "../../helpers/foodConditions";
 
 type OrderStatus = "pending" | "accepted" | "preparing" | "out_for_delivery" | "delivered" | "cancelled" | "rejected" | "refund";
@@ -49,10 +50,9 @@ export const getMyRestaurantReport = async (req: Request | any, res: Response) =
         excludeUnpaidVisaOrders(),
     ];
 
-    if (startDate) conditions.push(gte(orders.createdAt, new Date(startDate as string)));
+    if (startDate) conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
     if (branchId) conditions.push(eq(orders.branchId, branchId as string));
@@ -404,10 +404,9 @@ export const getOrdersByPaymentMethod = async (req: Request | any, res: Response
     ];
 
     // 1. الفلترة حسب التاريخ
-    if (startDate) conditions.push(gte(orders.createdAt, new Date(startDate as string)));
+    if (startDate) conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
 
@@ -637,10 +636,9 @@ export const getDashboardReports = async (req: Request | any, res: Response) => 
     // 1. بناء فلاتر البحث الديناميكية
     const conditions: any[] = [eq(orders.restaurantId, restaurantId)];
 
-    if (startDate) conditions.push(gte(orders.createdAt, new Date(startDate as string)));
+    if (startDate) conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
     // Branch filter: query param takes priority; fall back to user's assigned branch
@@ -851,10 +849,9 @@ export const getDashboardReports = async (req: Request | any, res: Response) => 
     // جلب التقييمات (Rating)
     // ==========================================
     const ratingConditions: any[] = [eq(restaurantRatings.restaurantId, restaurantId)];
-    if (startDate) ratingConditions.push(gte(restaurantRatings.createdAt, new Date(startDate as string)));
+    if (startDate) ratingConditions.push(gte(restaurantRatings.createdAt, parseFilterDate(startDate as string, "start")));
     if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         ratingConditions.push(lte(restaurantRatings.createdAt, end));
     }
 
@@ -1001,10 +998,9 @@ export const getVisaReport = async (req: Request | any, res: Response) => {
     ];
 
     // الفلترة حسب التاريخ
-    if (startDate) conditions.push(gte(orders.createdAt, new Date(startDate as string)));
+    if (startDate) conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
 
@@ -1179,12 +1175,9 @@ export const getDeliveryManReport = async (req: Request | any, res: Response) =>
         excludeUnpaidVisaOrders(),
     ];
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const defaultStart = startDate ? new Date(startDate as string) : today;
-    const defaultEnd = endDate ? new Date(endDate as string) : new Date(today);
-    defaultEnd.setHours(23, 59, 59, 999);
+    // الافتراضي: اليوم الحالي بتوقيت القاهرة
+    const defaultStart = startDate ? parseFilterDate(startDate as string, "start") : cairoDayEdge(new Date(), "start");
+    const defaultEnd = endDate ? parseFilterDate(endDate as string, "end") : cairoDayEdge(new Date(), "end");
 
     conditions.push(gte(orders.createdAt, defaultStart));
     conditions.push(lte(orders.createdAt, defaultEnd));
@@ -1527,31 +1520,12 @@ export const getFoodReport = async (req: Request | any, res: Response) => {
     } = req.query;
 
     // 1. تحديد النطاق الزمني (الافتراضي هو اليوم الحالي)
-    const now = new Date();
-    let start: Date;
-    let end: Date;
-    let isDefaultToday = false;
-
-    if (startDate && endDate) {
-        start = new Date(startDate as string);
-        start.setUTCHours(0, 0, 0, 0);
-        end = new Date(endDate as string);
-        end.setUTCHours(23, 59, 59, 999);
-    } else if (startDate) {
-        start = new Date(startDate as string);
-        start.setUTCHours(0, 0, 0, 0);
-        end = new Date(startDate as string);
-        end.setUTCHours(23, 59, 59, 999);
-    } else if (endDate) {
-        end = new Date(endDate as string);
-        end.setUTCHours(23, 59, 59, 999);
-        start = new Date(endDate as string);
-        start.setUTCHours(0, 0, 0, 0);
-    } else {
-        isDefaultToday = true;
-        start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
-        end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999));
-    }
+    // لو اتبعت تاريخ واحد بس، الطرف التاني يبقى بداية / نهاية نفس اليوم
+    const isDefaultToday = !startDate && !endDate;
+    const startParam = startDate ? parseFilterDate(startDate as string, "start") : undefined;
+    const endParam = endDate ? parseFilterDate(endDate as string, "end") : undefined;
+    const start = startParam ?? cairoDayEdge(endParam ?? new Date(), "start");
+    const end = endParam ?? cairoDayEdge(startParam ?? new Date(), "end");
 
     // 2. شروط الطلبات
     const orderConditions: any[] = [

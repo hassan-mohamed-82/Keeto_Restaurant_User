@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
+import { parseFilterDate } from "../../utils/filterDate";
 import { and, asc, count, desc, eq, gt, gte, inArray, like, lte, ne, or, SQL, sql } from "drizzle-orm";
 import { db } from "../../models/connection";
 import {
@@ -46,12 +47,6 @@ interface Scope {
     requests: SQL[];
 }
 
-const parseDay = (value: string, field: string) => {
-    const date = dayjs.tz(value, TIMEZONE);
-    if (!date.isValid() || date.format("YYYY-MM-DD") !== value) throw new BadRequest(`${field} is not a valid date`);
-    return date;
-};
-
 const loadScope = async (req: Request): Promise<Scope> => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
     if (!restaurantId) throw new UnauthorizedError("Unauthorized");
@@ -64,9 +59,9 @@ const loadScope = async (req: Request): Promise<Scope> => {
     }
     const branchId = own ?? (requested || undefined);
 
-    if (startDate && endDate && startDate > endDate) throw new BadRequest("startDate must be before endDate");
-    const from = startDate ? parseDay(startDate, "startDate").startOf("day").toDate() : undefined;
-    const to = endDate ? parseDay(endDate, "endDate").endOf("day").toDate() : undefined;
+    const from = startDate ? parseFilterDate(startDate, "start") : undefined;
+    const to = endDate ? parseFilterDate(endDate, "end") : undefined;
+    if (from && to && from > to) throw new BadRequest("startDate must be before endDate");
 
     const [restaurant] = await db.select({ id: restaurants.id, name: restaurants.name }).from(restaurants)
         .where(eq(restaurants.id, restaurantId)).limit(1);
@@ -495,7 +490,7 @@ export const exportPointsReport = async (req: Request, res: Response) => {
         daily: report.daily,
         transactions: movements.rows,
     });
-    const name = ["points-report", scope.period.startDate, scope.period.endDate].filter(Boolean).join("_");
+    const name = ["points-report", scope.period.startDate, scope.period.endDate].filter(Boolean).join("_").replace(/[^\w.-]/g, "-");
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", `attachment; filename="${name}.xlsx"`);
     res.send(file);

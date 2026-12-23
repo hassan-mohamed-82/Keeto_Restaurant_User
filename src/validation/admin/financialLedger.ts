@@ -1,8 +1,8 @@
 import { z } from "zod";
+import { filterDateString } from "../../utils/filterDate";
 import { FINANCIAL_TRANSACTION_TYPES } from "../../models/schema/admin/financialTransactions";
 
 const money = z.union([z.string(), z.number()]);
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: "Use YYYY-MM-DD" });
 
 export const cashStatusSchema = z.object({ enabled: z.boolean() });
 
@@ -24,8 +24,8 @@ export const transferSchema = z.object({
 });
 
 export const transactionsQuerySchema = z.object({
-    startDate: day.optional(),
-    endDate: day.optional(),
+    startDate: filterDateString.optional(),
+    endDate: filterDateString.optional(),
     branchId: z.string().optional(),
     cashierId: z.string().optional(),
     financialAccountId: z.string().optional(),
@@ -35,8 +35,8 @@ export const transactionsQuerySchema = z.object({
 });
 
 export const cashReportQuerySchema = z.object({
-    startDate: day.optional(),
-    endDate: day.optional(),
+    startDate: filterDateString.optional(),
+    endDate: filterDateString.optional(),
     branchId: z.string().optional(),
     cashierId: z.string().optional(),
 });

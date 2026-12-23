@@ -6,7 +6,8 @@ import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors";
 import { handleImageUpdate } from "../../utils/handleImages";
-import { excludeUnpaidVisaOrders, parseFilterDate } from "../../helpers/order.helper";
+import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
+import { parseFilterDate } from "../../utils/filterDate";
 
 // =======================================================
 // 1. Get Restaurant Users (Supports ?status=active/blocked, filters, search & pagination)
@@ -259,21 +260,11 @@ export const getBlockedRestaurantUsers = async (req: Request, res: Response) => 
     }
 
     // Date & Time filter on restaurant_users.createdAt
-    if (startDate) {
-        const [sh = "00", sm = "00", ss = "00"] = ((startTime as string) || "00:00:00").split(":");
-        const start = new Date(`${startDate as string}T${sh.padStart(2,"0")}:${sm.padStart(2,"0")}:${ss.padStart(2,"0")}`);
-        if (!isNaN(start.getTime())) {
-            conditions.push(gte(restaurant_users.createdAt, start));
-        }
-    }
-    if (endDate) {
-        const [eh = "23", em = "59", es = "59"] = ((endTime as string) || "23:59:59").split(":");
-        const end = new Date(`${endDate as string}T${eh.padStart(2,"0")}:${em.padStart(2,"0")}:${es.padStart(2,"0")}`);
-        if (!isNaN(end.getTime())) {
-            end.setMilliseconds(999);
-            conditions.push(lte(restaurant_users.createdAt, end));
-        }
-    }
+    const start = startDate ? parseFilterDate(startDate as string, "start", startTime as string | undefined) : null;
+    const end = endDate ? parseFilterDate(endDate as string, "end", endTime as string | undefined) : null;
+    if (start && end && start > end) throw new BadRequest("startDate cannot be after endDate");
+    if (start) conditions.push(gte(restaurant_users.createdAt, start));
+    if (end) conditions.push(lte(restaurant_users.createdAt, end));
 
     // Pagination
     const pageNum = page ? Math.max(1, parseInt(page as string, 10) || 1) : 1;

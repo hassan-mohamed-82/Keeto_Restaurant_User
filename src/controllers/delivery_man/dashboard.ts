@@ -6,6 +6,7 @@ import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { UnauthorizedError } from "../../Errors";
 import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
+import { parseFilterDate } from "../../utils/filterDate";
 import dayjs from "dayjs";
 
 // ==========================================
@@ -35,7 +36,7 @@ export const getDashboard = async (req: Request, res: Response) => {
 
     // Apply date filtering
     if (startDate) {
-        conditions.push(gte(orders.createdAt, new Date(startDate)));
+        conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     } else if (period) {
         const now = dayjs();
         if (period === "today") {
@@ -48,8 +49,7 @@ export const getDashboard = async (req: Request, res: Response) => {
     }
 
     if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
 

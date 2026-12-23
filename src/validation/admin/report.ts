@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { filterDateString } from "../../utils/filterDate";
 
 export const reportVisaQuerySchema = z.object({
     status: z.string().optional(),
@@ -47,11 +48,9 @@ export const foodReportQuerySchema = z.object({
 
 export type FoodReportQueryInput = z.infer<typeof foodReportQuerySchema>;
 
-const reportDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: "Use YYYY-MM-DD" });
-
 const pointsReportFilters = z.object({
-    startDate: reportDay.optional(),
-    endDate: reportDay.optional(),
+    startDate: filterDateString.optional(),
+    endDate: filterDateString.optional(),
     branchId: z.string().optional(),
     search: z.string().optional(),
     page: z.string().optional(),

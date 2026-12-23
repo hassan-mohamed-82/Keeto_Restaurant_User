@@ -15,6 +15,7 @@ import { BadRequest } from "../../Errors/BadRequest";
 import { UnauthorizedError } from "../../Errors";
 import { NotFound } from "../../Errors/NotFound";
 import { excludeUnpaidVisaOrders, parseShippingAddress } from "../../helpers/order.helper";
+import { parseFilterDate } from "../../utils/filterDate";
 import { sendPushNotification } from "../../utils/notifications";
 import { settleDeliveredOrder } from "../../services/restaurantWalletService";
 import { rejectOrderByCourier } from "../../services/shipping/dispatchEngine";
@@ -205,11 +206,10 @@ export const getOrderHistory = async (req: Request, res: Response) => {
     ].filter(Boolean);
 
     if (startDate) {
-        conditions.push(gte(orders.createdAt, new Date(startDate)));
+        conditions.push(gte(orders.createdAt, parseFilterDate(startDate as string, "start")));
     }
     if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
+        const end = parseFilterDate(endDate as string, "end");
         conditions.push(lte(orders.createdAt, end));
     }
 
