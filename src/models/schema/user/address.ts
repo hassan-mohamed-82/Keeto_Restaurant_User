@@ -25,6 +25,8 @@ export const addresses = mysqlTable("addresses", {
     landmark: varchar("landmark", { length: 500 }),
     location: varchar("location", { length: 255 }),
     fulladdress: varchar("fulladdress", { length: 500 }),
+    // The restaurant that added this address from its POS. null = added online
+    posRestaurantId: char("pos_restaurant_id", { length: 36 }),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
 });

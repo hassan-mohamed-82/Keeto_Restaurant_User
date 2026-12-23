@@ -1110,6 +1110,7 @@ export const collectDeliveryCash = async (req: Request, res: Response) => {
             paymentMethodNameAr: paymentMethods.nameAr,
             deliveryManId: orders.deliveryManId,
             isCashCollected: orders.isCashCollected,
+            posStatus: orders.posStatus,
         })
         .from(orders)
         .leftJoin(paymentMethods, eq(orders.paymentMethod, paymentMethods.id))
@@ -1142,6 +1143,8 @@ export const collectDeliveryCash = async (req: Request, res: Response) => {
 
     // 3. التحقق من الشروط لكل أوردر:
     for (const ord of eligibleOrders) {
+        // كاش الـ POS يدخل درج الكاشير
+        if (ord.posStatus) throw new BadRequest(`Order #${ord.orderNumber} is a POS order. Collect its cash on the POS`);
         if (ord.deliveryManId !== deliveryManId) {
             throw new BadRequest(`Order #${ord.orderNumber} is not assigned to ${existingDeliveryMan.name}`);
         }

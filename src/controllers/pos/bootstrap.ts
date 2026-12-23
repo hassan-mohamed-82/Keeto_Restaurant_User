@@ -2,12 +2,13 @@ import { Request, Response } from "express";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "../../models/connection";
 import {
-    branches, BRANCH_MODULES, cashierFinancialAccounts, cashiers, FinancialAccounts, groupModules, posSessions, shifts,
+    branches, BRANCH_MODULES, captainOrders, cashierFinancialAccounts, cashiers, FinancialAccounts, groupModules, posSessions, shifts,
 } from "../../models/schema";
 import { NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { formatBranchModules } from "../../helpers/branchModules.helper";
 import { getShiftWindow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { parseJsonArray } from "../../helpers/localization.helper";
 import { getCashier } from "../../middlewares/cashierAuth";
 
 // GET /bootstrap — كل ما تحتاجه الشاشة قبل بدء الوردية وفتح الدرج
@@ -15,7 +16,7 @@ export const getBootstrap = async (_req: Request, res: Response) => {
     const { restaurantId, branchId } = getCashier(res);
     const now = new Date();
 
-    const [[branch], posRows, platforms, shiftRows] = await Promise.all([
+    const [[branch], posRows, platforms, shiftRows, captains] = await Promise.all([
         db.select({ id: branches.id, name: branches.name, nameAr: branches.nameAr, nameFr: branches.nameFr, modules: branches.modules })
             .from(branches).where(eq(branches.id, branchId)).limit(1),
         db.select({ pos: cashiers, sessionId: posSessions.id }).from(cashiers)
@@ -26,6 +27,8 @@ export const getBootstrap = async (_req: Request, res: Response) => {
             .where(and(eq(groupModules.restaurantId, restaurantId), eq(groupModules.status, "active")))
             .orderBy(asc(groupModules.groupName)),
         db.select().from(shifts).where(and(eq(shifts.branchId, branchId), eq(shifts.status, "active"))).orderBy(asc(shifts.from)),
+        db.select({ id: captainOrders.id, name: captainOrders.name, hallIds: captainOrders.hallIds }).from(captainOrders)
+            .where(and(eq(captainOrders.branchId, branchId), eq(captainOrders.status, true))).orderBy(asc(captainOrders.name)),
     ]);
     if (!branch) throw new NotFound("Branch not found");
 
@@ -67,6 +70,8 @@ export const getBootstrap = async (_req: Request, res: Response) => {
             financialAccounts: accounts.map((a) => ({
                 id: a.id, name: a.name, type: a.type, requiresReference: !!a.type && a.type !== "cash",
             })),
+            // hallIds فارغة = كل الصالات
+            captains: active.includes("dine_in") ? captains.map((c) => ({ ...c, hallIds: parseJsonArray(c.hallIds) })) : [],
             shifts: shiftRows.map((s) => ({
                 id: s.id, name: s.name, nameAr: s.nameAr, nameFr: s.nameFr,
                 startTime: s.from.slice(0, 5), endTime: s.to.slice(0, 5),

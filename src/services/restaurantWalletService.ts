@@ -330,6 +330,8 @@ export async function settleDeliveredOrder(orderId: string, tx: any) {
         .for("update");
 
     if (!order) return;
+    // POS money goes to the drawer, never to the platform wallet
+    if (order.posStatus) return;
     if (order.paymentStatus && order.paymentStatus !== "paid") return;
 
     // Idempotency check: don't settle the same order twice

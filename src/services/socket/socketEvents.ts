@@ -22,6 +22,13 @@ export const SOCKET_EVENTS = {
 
     // POS cashier: the shift time ended, continue or close
     SHIFT_ENDED: "shift.ended",
+    // POS terminals of one branch
+    POS_CART_UPDATED: "cart.updated",
+    POS_ORDER_CREATED: "order.created",
+    POS_ORDER_ASSIGNED: "order.assigned",
+    POS_ORDER_UPDATED: "order.updated",
+    POS_TABLE_UPDATED: "table.updated",
+    POS_KITCHEN_ROUND: "kitchen.round",
 
     // System notifications
     NOTIFICATION: "notification",

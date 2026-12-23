@@ -1,7 +1,7 @@
 import cron from "node-cron";
 import { db } from "../models/connection";
 import { cartItems, users, orders, addresses } from "../models/schema";
-import { eq, and, lt, inArray } from "drizzle-orm";
+import { eq, and, lt, inArray, isNull } from "drizzle-orm";
 
 export function initAbandonedCartCron() {
     console.log("⏰ Abandoned Guest Cart Cleanup Cron initialized...");
@@ -19,6 +19,7 @@ export function initAbandonedCartCron() {
                 .where(
                     and(
                         eq(users.isGuest, true),
+                        isNull(users.posRestaurantId), // customers of a POS stay
                         lt(users.createdAt, thirtyDaysAgo)
                     )
                 )

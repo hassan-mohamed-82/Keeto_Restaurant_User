@@ -91,6 +91,7 @@ export async function processAutoDeliverOrders(): Promise<number> {
             // فقط الأوردرات التي دخلت حالتها قبل MIN_AGE_MS على الأقل
             .where(and(
                 inArray(orders.status, ACTIVE_STATUSES),
+                isNull(orders.posStatus), // the cashier completes POS orders
                 lt(orders.statusChangedAt, minCutoff),
                 // Restaurant switch: skip restaurants that turned auto-deliver off.
                 // No settings row (NULL) = enabled, same as before the switch existed.

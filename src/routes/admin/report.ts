@@ -11,6 +11,8 @@ import {
     getFoodReport,
 } from "../../controllers/admin/Report";
 import { getCashReport } from "../../controllers/admin/financialLedger";
+import { getPosReport } from "../../controllers/admin/posReport";
+import { posReportQuerySchema } from "../../validation/pos/reports";
 import { getPointsReport, getPointsReportTransactions, exportPointsReport } from "../../controllers/admin/pointsReport";
 import { hasPermission } from "../../middlewares/hasPermission";
 import { cashReportQuerySchema } from "../../validation/admin/financialLedger";
@@ -45,6 +47,10 @@ router.get("/food", validate(foodReportQuerySchema, "query"), catchAsync(getFood
 // تقرير الكاش: المطعم ← الفرع ← الـ POS ← الحساب
 // GET /report/cash?startDate=2026-12-01&endDate=2026-12-31&branchId=...&cashierId=...
 router.get("/cash", hasPermission("report", "read"), validate(cashReportQuerySchema, "query"), catchAsync(getCashReport));
+
+// تقرير مبيعات الـ POS: حسب النوع والحساب والمنصة والفرع والكاشير واليوم
+// GET /report/pos?startDate=2026-12-01&endDate=2026-12-31&branchId=...&cashierId=...&cashierManId=...&shiftId=...
+router.get("/pos", hasPermission("report", "read"), validate(posReportQuerySchema, "query"), catchAsync(getPosReport));
 
 // تقرير النقاط: أرصدة العملاء، تكلفة النقاط، المنتجات، والحركة اليومية
 // GET /report/points?startDate=2026-12-01&endDate=2026-12-31&branchId=...&search=...&sortBy=balance&sortOrder=desc&page=1&limit=20

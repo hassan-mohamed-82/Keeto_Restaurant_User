@@ -53,7 +53,7 @@ The app shows `message` to the cashier and uses `details.reason` in its code. Li
 
 - **Money** is text with 2 decimals, such as `"125.50"`. The only exception is `cash` on the POS in the admin panel, which is a number.
 - **The server calculates every price.** The app only shows the totals it receives.
-- **The backend caches the data, not the app.** Bootstrap and menu are cached on the server and cleared when the admin changes something.
+- **The app doesn't cache.** Bootstrap and menu are read fresh on every call. `version` in the menu changes only when its content changes.
 - **Restaurant and branch** come from the token. The POS app never sends them.
 
 ## PART 1: STATUS RULES
@@ -62,13 +62,13 @@ The app shows `message` to the cashier and uses `details.reason` in its code. Li
 
 | **From** | **Takeaway** | **Delivery** | **Dine-in** |
 |---|---|---|---|
-| `open` | — | — | billing, cancelled |
-| `billing` | — | — | open (items added), completed (paid), cancelled |
+| `open` | — | — | billing, completed (paid), merged, cancelled |
+| `billing` | — | — | open (items changed), completed (paid), merged, cancelled |
 | `accepted` | preparing, cancelled | preparing, cancelled | — |
 | `preparing` | ready, cancelled | ready, cancelled | — |
-| `ready` | completed (must be paid) | out_for_delivery | — |
-| `out_for_delivery` | — | delivered | — |
-| `delivered` | — | completed (via collect-cash or prepaid) | — |
+| `ready` | completed (must be paid) | out_for_delivery, cancelled | — |
+| `out_for_delivery` | — | delivered, cancelled | — |
+| `delivered` | — | completed (collect-cash). Prepaid orders skip to completed | — |
 | `completed` | refunded | refunded | refunded |
 
 #### 1.2 Cart status
@@ -87,7 +87,7 @@ The app shows `message` to the cashier and uses `details.reason` in its code. Li
 
 ## PART 2: ADMIN SETUP (`/api/restaurant`)
 
-**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, before starting the new code.
+**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, before starting the new code.
 
 ### 2.1 Cashiers who log in: `/cashier-men`
 
@@ -186,10 +186,11 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
 | POST `/FinancialAccount/:id/adjust` | Corrects a balance after counting |
 | GET `/FinancialAccount/transactions` | Lists every money movement |
 | GET `/report/cash` | Cash by restaurant, branch, POS and account |
+| GET `/report/pos` | POS sales and cash differences by branch, POS, cashier, day, order type, platform and account. Filters: `startDate`, `endDate`, `branchId`, `cashierId` (POS), `cashierManId`, `shiftId`. Default: today |
 
 ## PART 3: POS ENDPOINTS (`/api/pos`)
 
-**Built:** Auth, `/bootstrap`, Shift and Sessions (3.1 to 3.4, without `/menu`). The other endpoints in this part are new.
+**Built:** Auth, bootstrap, menu, shift, sessions, takeaway, delivery and dine-in from start to end: customers, carts, checkout, tables, kitchen rounds, voids, split bills, payments, drivers, cash collection, cancel, refund, print and reports. Each endpoint below that is still marked new is not built: manual discount.
 
 ### 3.0 Shared objects
 
@@ -205,6 +206,7 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
   "groupModuleId": null,
   "customer": null,
   "addressId": null,
+  "address": null,
   "couponCode": "WELCOME10",
   "items": [
     {
@@ -246,6 +248,8 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
   "cashierManId": "cm2…",
   "groupModuleId": null,
   "customer": { "id": "u77…", "name": "Mona Adel", "phone": "0100 555 0123" },
+  "delivery": null,
+  "dineIn": null,
   "items": [
     {
       "id": "oi1…",
@@ -366,7 +370,7 @@ Response `data`:
 
 #### POST `/auth/logout`
 
-**Log out and close the shift.** Closes the shift if one is open, with the same rules and totals as /shifts/close, and removes the FCM token. The app must delete its token. If no shift was started, shift is null. Order totals and the Z report slip are added with orders and printing.
+**Log out and close the shift.** Closes the shift if one is open, with the same rules and totals as /shifts/close, and removes the FCM token. The app must delete its token. If no shift was started, shift is null. The closed shift comes with its sales, in the same fields as the day report, and a slip to print.
 
 Response `data`:
 
@@ -379,7 +383,9 @@ Response `data`:
     "endedAt": "2026-12-14T14:10:00Z",
     "overtimeMinutes": 10,
     "sessionsCount": 2,
-    "cashDifference": "-15.00"
+    "cashDifference": "-15.00",
+    "sales": { "count": 5, "net": "308.26", "…": "same fields as the day report" },
+    "printJobs": [ { "type": "shift_report", "copies": 1, "printerId": null } ]
   }
 }
 ```
@@ -392,7 +398,7 @@ Branch setup and menu. The backend caches both, so these calls are fast and the 
 
 #### GET `/bootstrap`
 
-**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart tells whether a shift can be started now. Currency, tax and service charge, printers, captains, cancel reasons and notes are added with orders.
+**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart tells whether a shift can be started now. Currency, tax and service charge, printers, cancel reasons and notes are added with orders.
 
 Response `data`:
 
@@ -434,6 +440,7 @@ Response `data`:
     { "id": "fa2…", "name": "CIB card machine", "type": "card", "requiresReference": true },
     { "id": "fa3…", "name": "Vodafone Cash", "type": "wallet", "requiresReference": true }
   ],
+  "captains": [ { "id": "cp1…", "name": "Karim", "hallIds": [ "h1…" ] } ],
   "shifts": [
     {
       "id": "sh1…",
@@ -449,10 +456,11 @@ Response `data`:
 
 #### GET `/menu`
 
-**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. Ask again when the menu.updated event arrives.
+**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. finalPrice is price after the running offer or product discount. version changes only when the content changes. For products sold by weight, send weight in weightUnit. The menu.updated event is not built yet, so reload the menu at shift start and on a refresh button.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
+| `orderType` | enum | takeaway (default) \| delivery \| dine_in. Prices can differ by type |
 | `groupModuleId` | uuid | Optional. Prices for this platform |
 | `lang` | ar\|en\|fr | Optional, else Accept-Language |
 
@@ -460,7 +468,7 @@ Response `data`:
 
 ```json
 {
-  "version": "2026-12-14T09:10:00Z",
+  "version": "9f2c41d07be3a815",
   "categories": [ { "id": "cat3…", "name": "Grill", "sort": 1 } ],
   "foods": [
     {
@@ -468,7 +476,9 @@ Response `data`:
       "categoryId": "cat3…",
       "name": "Chicken shawarma",
       "price": "95.00",
+      "finalPrice": "95.00",
       "soldBy": "unit",
+      "weightUnit": null,
       "available": true,
       "variations": [
         {
@@ -476,11 +486,14 @@ Response `data`:
           "name": "Size",
           "required": true,
           "multi": false,
-          "options": [ { "id": "o3…", "name": "Large", "price": "20.00" } ]
+          "min": null,
+          "max": null,
+          "options": [ { "id": "o3…", "name": "Large", "price": "20.00", "addons": [] } ]
         }
       ],
       "addons": [ { "id": "ad7…", "name": "Extra garlic", "price": "10.00" } ],
       "noteGroupIds": [ "ng1…" ],
+      "noteItems": [ { "id": "n4…", "name": "Well done" } ],
       "offer": null
     }
   ]
@@ -665,7 +678,7 @@ Errors: `403 PERMISSION_DENIED`, `409 SESSION_NOT_OPEN`, `409 INSUFFICIENT_BALAN
 
 #### GET `/sessions/:id/summary`
 
-**X report (mid-shift).** Live cash totals. Does not close anything. other is what the admin moved on this drawer during the session (expenses, transfers, adjustments). Sales by order type and by account are added with orders.
+**X report (mid-shift).** Live cash totals. Does not close anything. other is what the admin moved on this drawer during the session (expenses, transfers, adjustments). Also returns the sales by order type, platform and financial account, and a slip to print. After the session closes, the same call returns its Z report.
 
 Response `data`:
 
@@ -688,20 +701,85 @@ Response `data`:
     "other": "0.00",
     "expected": "9450.00"
   },
+  "sales": {
+    "count": 5,
+    "gross": "333.34",
+    "refunded": "25.08",
+    "net": "308.26",
+    "discounts": "0.00",
+    "tax": "40.94",
+    "includedTax": "0.00",
+    "deliveryFees": "0.00",
+    "platformDue": "30.10"
+  },
+  "byOrderType": [
+    {
+      "orderType": "takeaway",
+      "count": 3,
+      "gross": "105.34",
+      "refunded": "25.08",
+      "net": "80.26"
+    },
+    {
+      "orderType": "dine_in",
+      "count": 2,
+      "gross": "228.00",
+      "refunded": "0.00",
+      "net": "228.00"
+    }
+  ],
+  "byPlatform": [
+    {
+      "groupModuleId": "gm1…",
+      "name": "Talabat",
+      "count": 1,
+      "gross": "30.10",
+      "refunded": "0.00",
+      "net": "30.10",
+      "due": "30.10"
+    }
+  ],
+  "byFinancialAccount": [
+    {
+      "id": "fa2…",
+      "name": "Visa",
+      "type": "card",
+      "payments": 2,
+      "received": "114.16",
+      "refunded": "25.08",
+      "net": "89.08"
+    },
+    {
+      "id": "fa1…",
+      "name": "Cash - Front counter",
+      "type": "cash",
+      "payments": 3,
+      "received": "100.16",
+      "refunded": "25.08",
+      "net": "75.08"
+    }
+  ],
+  "refunds": { "count": 2, "amount": "50.16" },
+  "voids": { "count": 1, "amount": "100.00" },
+  "cancelled": { "count": 1, "amount": "25.08" },
+  "openTables": { "count": 1, "amount": "114.00" },
+  "uncollectedDelivery": { "orders": 1, "amount": "260.00" },
+  "openOrders": [ { "id": "9d2…", "dailyOrderNumber": 19, "tableNumber": "T5", "totalAmount": "640.00" } ],
   "countedCash": null,
   "difference": null,
-  "closedAt": null
+  "closedAt": null,
+  "printJobs": [ { "type": "session_report", "copies": 1, "printerId": null } ]
 }
 ```
 
 #### POST `/sessions/:id/close`
 
-**Close with a cash count.** Compares the counted cash with the POS cash account and saves the difference in the ledger. The cash stays in the drawer for the next session. The shift stays open. Checks for open orders and uncollected delivery cash are added with orders.
+**Close with a cash count.** The answer is the Z report of the session: the same sales fields as the summary, and a slip to print. Compares the counted cash with the POS cash account and saves the difference in the ledger. The cash stays in the drawer for the next session. The shift stays open. Cash still with drivers does not block closing: uncollectedDelivery shows it, and any later session of the branch can collect it. Open tables of this session do block it: send leaveOpenOrders: true to hand them over, and any other session takes their payment.
 
 Request:
 
 ```json
-{ "countedCash": "9435.00", "note": "15 short, checked twice" }
+{ "countedCash": "9435.00", "leaveOpenOrders": false, "note": "15 short, checked twice" }
 ```
 
 Response `data`:
@@ -715,11 +793,15 @@ Response `data`:
   "countedCash": "9435.00",
   "difference": "-15.00",
   "note": "15 short, checked twice",
-  "closedAt": "2026-12-14T14:05:00Z"
+  "closedAt": "2026-12-14T14:05:00Z",
+  "uncollectedDelivery": { "orders": 1, "amount": "260.00" },
+  "openOrders": [],
+  "sales": { "count": 5, "net": "308.26", "…": "same fields as the summary" },
+  "printJobs": [ { "type": "session_report", "copies": 1, "printerId": null } ]
 }
 ```
 
-Errors: `409 SESSION_NOT_OPEN`.
+Errors: `409 SESSION_NOT_OPEN`, `409 OPEN_ORDERS_EXIST`.
 
 ### 3.5 Customers
 
@@ -727,7 +809,7 @@ Phone-first lookup for delivery, and optional for takeaway and dine-in. Create a
 
 #### GET `/customers`
 
-**Search by phone or name.**
+**Search by phone or name.** Only customers of this restaurant. A phone finds every way it was saved (+20, 0020, 0).
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -755,7 +837,7 @@ Response `data`:
 
 #### POST `/customers`
 
-**Create a customer with addresses.** addresses is optional and can hold several. The server creates each address id and checks the zone. 409 returns the existing customer id in details so the app can select it.
+**Create a customer with addresses.** addresses is optional and can hold several. Each address needs lat and lng, or a zoneId from GET /delivery/zones when the cashier has no location. With both, the location decides the zone. The phone is saved as 01…. 409 returns customerId in details so the app can select the existing customer.
 
 Request:
 
@@ -770,8 +852,7 @@ Request:
       "number": "12",
       "floor": "3",
       "lat": 30.06,
-      "lng": 31.34,
-      "zoneId": "z4…"
+      "lng": 31.34
     }
   ]
 }
@@ -783,7 +864,8 @@ Response `data`:
 {
   "id": "u77…",
   "name": "Mona Adel",
-  "phone": "0100 555 0123",
+  "phone": "01005550123",
+  "hasAccount": false,
   "addresses": [
     {
       "id": "ad1…",
@@ -791,6 +873,8 @@ Response `data`:
       "street": "Abbas El Akkad",
       "number": "12",
       "floor": "3",
+      "apartment": null,
+      "landmark": null,
       "lat": 30.06,
       "lng": 31.34,
       "zoneId": "z4…"
@@ -801,9 +885,40 @@ Response `data`:
 
 Errors: `409 PHONE_EXISTS`, `422 OUT_OF_ZONE`.
 
+#### GET `/customers/:id`
+
+**One customer with addresses.** hasAccount is true for a customer who registered online. Of their addresses, only those added from this POS or already used in an order here are shown.
+
+Response `data`:
+
+```json
+{
+  "id": "u77…",
+  "name": "Mona Adel",
+  "phone": "01005550123",
+  "hasAccount": false,
+  "addresses": [
+    {
+      "id": "ad1…",
+      "title": "Home",
+      "street": "Abbas El Akkad",
+      "number": "12",
+      "floor": "3",
+      "apartment": null,
+      "landmark": null,
+      "lat": 30.06,
+      "lng": 31.34,
+      "zoneId": "z4…"
+    }
+  ]
+}
+```
+
+Errors: 404 customer not found.
+
 #### PUT `/customers/:id`
 
-**Update a customer.** Send only what changes. An address with an id is updated; one without an id is added. Addresses you leave out stay as they are.
+**Update a customer.** Send only what changes. For a customer with an online account you can add addresses, but the name, phone and addresses they saved themselves are theirs to change. An address with an id is updated; one without an id is added. Addresses you leave out stay as they are.
 
 Request:
 
@@ -836,7 +951,7 @@ Response `data`:
 }
 ```
 
-Errors: 404 customer not found, `409 PHONE_EXISTS`, `422 OUT_OF_ZONE`.
+Errors: 404 customer not found, `409 PHONE_EXISTS`, `409 CUSTOMER_HAS_ACCOUNT`, `422 OUT_OF_ZONE`.
 
 #### GET `/customers/:id/addresses`
 
@@ -859,9 +974,19 @@ Response `data`:
 ]
 ```
 
+#### GET `/delivery/zones`
+
+**Zones of the branch.** To choose the zone by name when there is no location.
+
+Response `data`:
+
+```json
+[ { "zoneId": "z4…", "name": "Nasr City", "deliveryFee": "25.00" } ]
+```
+
 #### POST `/delivery/quote`
 
-**Check zone and delivery fee.** Reuses the zone helper and restaurant zone delivery fees.
+**Check zone and delivery fee.** Zones of this branch first, then those of the whole restaurant. When several cover the address, the highest fee is used, as online. A free delivery offer or coupon is applied in the cart, not here.
 
 Request:
 
@@ -883,7 +1008,7 @@ Takeaway and delivery carts are saved on the server. A normal order is two calls
 
 #### POST `/carts`
 
-**Create a cart with its items.** Send everything you already know. Only orderType is required. groupModuleId (takeaway only) applies the platform prices.
+**Create a cart with its items.** Send everything you already know. Only orderType is required. groupModuleId (takeaway only) applies the platform prices. orderType is takeaway or delivery. customerId is optional for takeaway. addressId is for delivery only, and can be added later, before checkout. label is null until the cart is held.
 
 Request:
 
@@ -909,11 +1034,11 @@ Request:
 
 Response `data` is the **Cart object** (section 3.0).
 
-Errors: `409 SESSION_NOT_OPEN`, `409 MODULE_INACTIVE`, `422 FOOD_UNAVAILABLE`, `422 COUPON_INVALID`, `422 OUT_OF_ZONE`.
+Errors: `409 SESSION_NOT_OPEN`, `409 MODULE_INACTIVE`, `422 FOOD_UNAVAILABLE`, `422 COUPON_INVALID`, `422 CUSTOMER_REQUIRED`, `409 CUSTOMER_BLOCKED`, `422 OUT_OF_ZONE`.
 
 #### PUT `/carts/:id`
 
-**Change anything in the cart.** Add, change or remove items, or set the customer, address, coupon, order type or platform. Fields you leave out stay the same. items, when sent, is the full list: a line with an id is kept or changed, a line without an id is new, and a missing line is removed. Changing a held cart makes it active again.
+**Change anything in the cart.** Add, change or remove items, or set the customer, address, coupon, order type or platform. Fields you leave out stay the same. items, when sent, is the full list: a line with an id is kept or changed, a line without an id is new, and a missing line is removed. Changing the customer or the order type removes the old address. Changing a held cart makes it active again.
 
 Request:
 
@@ -963,7 +1088,7 @@ Response `data`:
 
 #### GET `/carts/:id`
 
-**Open a cart.** Used to open a held cart. Prices are checked again, and warnings say what changed.
+**Open a cart.** Used to open a held cart. Prices are checked again, and warnings say what changed: PRICE_CHANGED, FOOD_UNAVAILABLE or COUPON_INVALID. Opening it changes nothing, so it stays in the held list until someone edits it or checks out.
 
 Response `data` is the **Cart object** (section 3.0), with:
 
@@ -983,7 +1108,7 @@ Response `data` is the **Cart object** (section 3.0), with:
 
 #### POST `/carts/:id/hold`
 
-**Hold the cart.** The customer steps aside. holdLabel describes them.
+**Hold the cart.** The customer steps aside. holdLabel describes them. The cart gets the smallest free number in the branch, such as H-01, and expires after 12 hours.
 
 Request:
 
@@ -1013,7 +1138,7 @@ Errors: `409 CART_EMPTY`.
 
 #### POST `/carts/:id/checkout`
 
-**Turn the cart into an order.** Header Idempotency-Key required. Works on active and held carts. Creates the order, sends it to the kitchen and returns the kitchen ticket and receipt. Takeaway sends payments here. Payments are left out for cash on delivery and for a platform with due on.
+**Turn the cart into an order.** Header Idempotency-Key required. Works on active and held carts. Creates the order, sends it to the kitchen and returns the kitchen ticket and receipt. Takeaway sends payments here. Delivery needs a customer and an address, and sends either no payments (cash on delivery) or the full amount. Payments are left out for a platform with due on. Payments must add up to the total; extra cash goes in tendered and comes back as change. Sending the same request again with the same key returns the same order and charges nothing.
 
 Request:
 
@@ -1038,7 +1163,7 @@ Response `data`:
 }
 ```
 
-Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 PRICE_CHANGED` (expectedTotal differs), `409 CART_EMPTY`, `409 CART_CONVERTED`, `422 PAYMENT_REQUIRED`, `422 ACCOUNT_NOT_IN_POS`, `422 OUT_OF_ZONE`, `409 IDEMPOTENCY_CONFLICT`.
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 PRICE_CHANGED` (expectedTotal differs), `409 CART_EMPTY`, `409 CART_CONVERTED`, `422 PAYMENT_REQUIRED`, `422 PAYMENT_EXCEEDS_BALANCE`, `422 REFERENCE_REQUIRED`, `422 ACCOUNT_NOT_IN_POS`, `400 PLATFORM_PAYS_LATER`, `400 IDEMPOTENCY_KEY_REQUIRED`, `422 CUSTOMER_REQUIRED`, `422 ADDRESS_REQUIRED`, `409 CUSTOMER_BLOCKED`, `422 OUT_OF_ZONE`, `409 IDEMPOTENCY_CONFLICT`.
 
 #### DELETE `/carts/:id`
 
@@ -1062,7 +1187,7 @@ One order model for all three types. Takeaway and delivery orders come from cart
 
 #### POST `/orders`
 
-**Open a dine-in order.** Header Idempotency-Key required. Dine-in only: the open order is the table's cart. Takeaway and delivery orders are created by POST /carts/:id/checkout. Items are optional here and stay unsent until send-to-kitchen.
+**Open a dine-in order.** Header Idempotency-Key required. Dine-in only: the open order is the table's cart. Takeaway and delivery orders are created by POST /carts/:id/checkout. Items are optional here and stay unsent until send-to-kitchen. Each item keeps the price it had when it was added, so a later menu change does not touch an open bill. captainId must work in that hall. Coupons are for carts only.
 
 Request:
 
@@ -1095,19 +1220,24 @@ Response `data` is the **Order object** (section 3.0), with:
   "orderType": "dine_in",
   "status": "open",
   "paymentStatus": "unpaid",
+  "dineIn": {
+    "table": { "id": "t5…", "number": "T5", "hallId": "h1…", "hallName": "Main hall" },
+    "guests": 3,
+    "captain": { "id": "cp1…", "name": "Karim" },
+    "mergedIntoId": null,
+    "checks": []
+  },
   "paidAmount": "0.00",
   "balance": "235.98",
-  "payments": [],
-  "tableId": "t5…",
-  "guests": 3
+  "payments": []
 }
 ```
 
-Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 TABLE_OCCUPIED`, `409 IDEMPOTENCY_CONFLICT`.
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 TABLE_OCCUPIED`, `409 TABLE_INACTIVE`, `409 MODULE_INACTIVE`, `409 IDEMPOTENCY_CONFLICT`.
 
 #### GET `/orders`
 
-**List orders.** Includes online orders for the branch when source=all, so the cashier can accept them.
+**List orders.** Includes the online orders of the branch when source=all. They can be viewed only; accepting them from the POS is not built yet.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -1117,6 +1247,8 @@ Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 TABLE_OCCUPIED`, `4
 | `sessionId` | uuid | Orders of one session |
 | `tableId` | uuid |  |
 | `groupModuleId` | uuid | Orders of one platform |
+| `deliveryManId` | uuid | Orders of one driver |
+| `paymentStatus` | enum | unpaid, for example: cash still with drivers |
 | `search` | string | Order number or phone |
 | `from, to` | date |  |
 | `page, limit` | int | Default 1, 20 |
@@ -1149,7 +1281,7 @@ Response `data` is the **Order object** (section 3.0).
 
 #### POST `/orders/:id/items`
 
-**Add items (new round).** Allowed while the order is open or billing (billing goes back to open). New items stay unsent until send-to-kitchen.
+**Add items (new round).** Allowed while the order is open or billing (billing goes back to open). New items stay unsent until send-to-kitchen. Checks that are not paid yet are removed, so split the bill again.
 
 Request:
 
@@ -1179,13 +1311,14 @@ Response `data`:
   "deliveryFee": "0.00",
   "taxAmount": "28.98",
   "includedTaxAmount": "0.00",
-  "totalAmount": "235.98"
+  "totalAmount": "235.98",
+  "order": { "id": "9d2…", "…": "the full order" }
 }
 ```
 
 #### PATCH `/orders/:id/items/:itemId`
 
-**Change an unsent item.**
+**Change or remove an unsent item.** Send quantity, note or both. quantity 0 removes the item. note replaces the whole note. The answer is the full order.
 
 Request:
 
@@ -1196,14 +1329,14 @@ Request:
 Response `data`:
 
 ```json
-{ "id": "oi9…", "quantity": 1 }
+{ "id": "9d2…", "…": "the full order" }
 ```
 
 Errors: `409 ITEM_ALREADY_SENT` (use void).
 
 #### POST `/orders/:id/items/:itemId/void`
 
-**Void a sent item.** Prints a void ticket to the same kitchen printer and logs who did it.
+**Void a sent item.** Returns a void ticket for the kitchen and logs who did it and why. Without quantity, everything left of the item is voided. Items on a check that was already paid can not be voided: refund them after the order is closed. When the guests already paid the rest, the void closes the table.
 
 Permission: `pos.order.void`
 
@@ -1217,7 +1350,10 @@ Response `data`:
 
 ```json
 {
+  "id": "oi9…",
   "voidedQuantity": 1,
+  "quantity": 1,
+  "status": "open",
   "subtotal": "230.00",
   "discountAmount": "23.00",
   "serviceCharge": "0.00",
@@ -1225,13 +1361,16 @@ Response `data`:
   "taxAmount": "28.98",
   "includedTaxAmount": "0.00",
   "totalAmount": "235.98",
+  "balance": "128.80",
   "printJobs": [ { "type": "void", "printerId": "pr1…" } ]
 }
 ```
 
+Errors: `409 ITEM_NOT_SENT` (change it instead), `409 VOID_QUANTITY`, `409 ALREADY_PAID`.
+
 #### POST `/orders/:id/send-to-kitchen`
 
-**Send unsent items.** Stamps sentAt and round on unsent items and returns one print job per kitchen printer, routed by category.
+**Send unsent items.** Stamps sentAt and round on unsent items and returns their kitchen ticket. If the answer was lost, print the round again with GET /orders/:id/print?type=kitchen&round=2. Routing to several kitchen printers by category is not built.
 
 Response `data`:
 
@@ -1247,7 +1386,7 @@ Errors: `409 NOTHING_TO_SEND`.
 
 #### PATCH `/orders/:id/status`
 
-**Move order status.** Only transitions in the status table are accepted.
+**Move order status.** Only transitions in the status table are accepted. One step at a time. Takeaway: preparing, ready, completed. Delivery: preparing, ready, out_for_delivery (needs a driver), delivered. A paid delivery becomes completed when it is delivered; cash on delivery is completed by collect-cash. A dine-in order has no steps here: printing the check and paying move it. An online order is refused.
 
 Request:
 
@@ -1261,7 +1400,7 @@ Response `data`:
 { "id": "8c1e…", "status": "ready" }
 ```
 
-Errors: `409 INVALID_TRANSITION`, `409 NOT_PAID` (completed on unpaid order).
+Errors: `409 INVALID_TRANSITION`, `409 NOT_PAID` (completed on unpaid order), `409 DRIVER_REQUIRED`, `409 ONLINE_ORDER`.
 
 #### POST `/orders/:id/discount`
 
@@ -1293,7 +1432,7 @@ Errors: `409 ALREADY_PAID`, `422 DISCOUNT_LIMIT`.
 
 #### POST `/orders/:id/cancel`
 
-**Cancel an order.** Frees the table. If money was taken, the response says a refund is due.
+**Cancel an order.** Takeaway: while accepted or preparing. Delivery: until it is delivered, for example when the customer refuses it; the driver is freed. Dine-in: while open or billing; the table is freed. A dine-in order with nothing sent to the kitchen and nothing paid can be cancelled without the permission. Send reasonId or reason. Cancelling does not move money: refundDue says how much to give back with a refund. A platform no longer owes a cancelled order.
 
 Permission: `pos.order.cancel`
 
@@ -1311,7 +1450,7 @@ Response `data`:
 
 #### POST `/orders/:id/refund`
 
-**Refund a completed order.** Header Idempotency-Key required. Full amount or selected items. The refund comes out of the chosen financial account; a cash refund also comes out of the drawer of the chosen session.
+**Refund a completed or cancelled order.** Header Idempotency-Key required. Leave items out to refund everything that is left. An item is refunded at what the customer really paid for it, after discount and tax. The refund comes out of the chosen financial account; a cash refund also comes out of the drawer of the chosen session.
 
 Permission: `pos.order.refund`
 
@@ -1331,15 +1470,15 @@ Response `data`:
 { "refundId": "rf1…", "amount": "115.00", "paymentStatus": "partially_refunded" }
 ```
 
-Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`.
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 ALREADY_REFUNDED`, `409 REFUND_QUANTITY`, `409 NOT_PAID`, `409 INVALID_TRANSITION`, `409 INSUFFICIENT_BALANCE`, `422 ACCOUNT_NOT_IN_POS`, `409 IDEMPOTENCY_CONFLICT`.
 
 ### 3.8 Payments
 
-Split tender and split checks. The server moves the order when the balance reaches zero.
+For dine-in: split tender and split checks. The server moves the order when the balance reaches zero.
 
 #### POST `/orders/:id/payments`
 
-**Take payment.** Header Idempotency-Key required. Each payment names a financial account linked to this POS. A cash account may take more than the balance and returns change; card, wallet and bank accounts may not, and need a reference. Each payment adds to its account balance. Pass checkId to pay one check of a split.
+**Take payment.** Header Idempotency-Key required. Each payment names a financial account linked to this POS. A cash account may take more than the balance and returns change; card, wallet and bank accounts may not, and need a reference. Each payment adds to its account balance. For dine-in. A part of the bill can be paid without a split. Pass checkId to pay one check of a split; a check is paid in full. When the bill is split, a payment without checkId must cover everything left. When nothing is left to pay, the order completes and the table is free. Any open session can take the payment.
 
 Request:
 
@@ -1363,15 +1502,16 @@ Response `data`:
   "change": "0.00",
   "status": "completed",
   "tableFreed": true,
+  "checks": [],
   "printJobs": [ { "type": "receipt" } ]
 }
 ```
 
-Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `422 ACCOUNT_NOT_IN_POS`, `422 PAYMENT_EXCEEDS_BALANCE`, `422 REFERENCE_REQUIRED`.
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `422 ACCOUNT_NOT_IN_POS`, `422 PAYMENT_EXCEEDS_BALANCE`, `422 REFERENCE_REQUIRED`, `422 PAYMENT_REQUIRED`, `422 CHECK_REQUIRED`, `409 UNSENT_ITEMS`, `409 ORDER_EMPTY`, `409 ALREADY_PAID`, `409 IDEMPOTENCY_CONFLICT`.
 
 #### POST `/orders/:id/split`
 
-**Split the bill.** Equal parts, or by items. Calling again replaces unpaid checks.
+**Split the bill.** Three modes: { mode: items, checks }, { mode: equal, parts: 3 }, or { mode: none } to go back to one bill. What was already paid stays; only the rest is split. By items, every item must be on a check exactly once. After a payment by amount, only equal parts are possible.
 
 Request:
 
@@ -1392,13 +1532,27 @@ Response `data`:
 ```json
 {
   "checks": [
-    { "id": "ck1…", "label": "Check 1", "total": "128.80", "balance": "128.80" },
-    { "id": "ck2…", "label": "Check 2", "total": "312.40", "balance": "312.40" }
+    {
+      "id": "ck1…",
+      "number": 1,
+      "label": "Check 1",
+      "status": "unpaid",
+      "total": "128.80",
+      "balance": "128.80"
+    },
+    {
+      "id": "ck2…",
+      "number": 2,
+      "label": "Check 2",
+      "status": "unpaid",
+      "total": "312.40",
+      "balance": "312.40"
+    }
   ]
 }
 ```
 
-Errors: `422 SPLIT_QUANTITY_MISMATCH`, `409 ALREADY_PAID`.
+Errors: `422 SPLIT_QUANTITY_MISMATCH`, `409 ALREADY_PAID`, `409 UNSENT_ITEMS`.
 
 ### 3.9 Tables
 
@@ -1406,7 +1560,7 @@ Uses existing halls and hall_tables. Opening a table is POST /orders with orderT
 
 #### GET `/tables`
 
-**Table map.** Captains see only their halls.
+**Table map.** state is free, occupied, billing (the check was printed) or reserved (the admin marked it occupied; it can still be opened). Tables that are switched off are left out.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -1432,6 +1586,7 @@ Response `data`:
             "guests": 3,
             "openedAt": "2026-12-14T13:10:00Z",
             "totalAmount": "640.00",
+            "paymentStatus": "unpaid",
             "captainName": "Karim"
           }
         },
@@ -1455,14 +1610,18 @@ Request:
 Response `data`:
 
 ```json
-{ "tableId": "t6…" }
+{
+  "id": "9d2…",
+  "tableId": "t6…",
+  "table": { "id": "t6…", "number": "T6", "hallId": "h1…", "hallName": "Main hall" }
+}
 ```
 
-Errors: `409 TABLE_OCCUPIED`.
+Errors: `409 TABLE_OCCUPIED`, `409 TABLE_INACTIVE`.
 
 #### POST `/orders/:id/merge`
 
-**Merge tables.** Items of the source orders move into this one. Sources close as merged and their tables free.
+**Merge tables.** Items of the source orders move into this one. Sources close as merged and their tables free. The guests are added together. A source that is partly paid is refused: merge the other order into it instead.
 
 Request:
 
@@ -1490,7 +1649,13 @@ Errors: `409 ALREADY_PAID`.
 
 #### POST `/orders/:id/print-check`
 
-**Print the check.** Works for dine-in, takeaway and delivery. A dine-in order moves to billing; other types keep their status.
+**Print the check.** Works for dine-in, takeaway and delivery. A dine-in order moves to billing; other types keep their status. A split bill prints one paper for each unpaid check, or only checkId.
+
+Request:
+
+```json
+{ "checkId": null }
+```
 
 Response `data`:
 
@@ -1498,17 +1663,19 @@ Response `data`:
 { "status": "billing", "printJobs": [ { "type": "check", "printerId": "pr2…" } ] }
 ```
 
+Errors: `409 UNSENT_ITEMS`, `409 ORDER_EMPTY`.
+
 ### 3.10 Delivery
 
-Reuses delivery_man and shipping company dispatch.
+The restaurant own drivers. They use the same driver app: picking up and delivering there moves the POS order too.
 
 #### GET `/delivery-men`
 
-**Available drivers.**
+**Drivers of the branch.** The restaurant own active drivers. cashOnHand is the cash of delivered POS orders of this branch that was not collected yet.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
-| `available` | bool | Only drivers free now |
+| `available` | bool | true: only drivers with no active order |
 
 Response `data`:
 
@@ -1518,6 +1685,8 @@ Response `data`:
     "id": "dm3…",
     "name": "Hassan",
     "phone": "0111 555 0199",
+    "image": null,
+    "isOnline": true,
     "activeOrders": 1,
     "cashOnHand": "340.00"
   }
@@ -1526,7 +1695,7 @@ Response `data`:
 
 #### POST `/orders/:id/assign`
 
-**Assign driver or company.** One of deliveryManId, shippingCompanyId or auto.
+**Assign or change the driver.** Before the driver picks the order up. The driver gets a push notification. Shipping companies and automatic dispatch are not built for POS orders.
 
 Request:
 
@@ -1537,14 +1706,14 @@ Request:
 Response `data`:
 
 ```json
-{ "shippingStatus": "assigned", "deliveryManId": "dm3…" }
+{ "id": "8c1e…", "shippingStatus": "assigned", "deliveryManId": "dm3…" }
 ```
 
-Errors: `409 INVALID_TRANSITION`.
+Errors: 404 driver not in this branch, `409 INVALID_TRANSITION`.
 
 #### POST `/orders/:id/collect-cash`
 
-**Collect cash from the driver.** Header Idempotency-Key required. Sets isCashCollected, adds cash to the chosen session and completes the order.
+**Collect cash from the driver.** Header Idempotency-Key required. Adds the cash to the drawer of the chosen session and completes the order. Any session of the branch can collect it. Without amount, the whole order total is collected; less than the total needs a note, and paymentStatus becomes partial. Works on delivered and out_for_delivery.
 
 Request:
 
@@ -1556,13 +1725,16 @@ Response `data`:
 
 ```json
 {
+  "id": "8c1e…",
+  "amount": "260.00",
   "isCashCollected": true,
   "cashCollectedAt": "2026-12-14T15:20:00Z",
-  "status": "completed"
+  "status": "completed",
+  "paymentStatus": "paid"
 }
 ```
 
-Errors: `422 SESSION_REQUIRED`, `409 CASH_ALREADY_COLLECTED`, `422 AMOUNT_MISMATCH` (note required).
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 CASH_ALREADY_COLLECTED`, `409 ALREADY_PAID`, `409 INVALID_TRANSITION`, `422 AMOUNT_MISMATCH` (note required), `422 PAYMENT_EXCEEDS_BALANCE`.
 
 ### 3.11 Printing
 
@@ -1574,8 +1746,8 @@ The server builds print content; the app sends it to the printer. Reprints use t
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
-| `type` | enum | receipt\|kitchen\|check\|void |
-| `round` | int | For kitchen reprint |
+| `type` | enum | receipt\|kitchen\|void |
+| `round` | int | Dine-in kitchen tickets. Leave out for all rounds |
 
 Response `data`:
 
@@ -1602,13 +1774,13 @@ X report lives under sessions. The day report sums all sessions of the branch an
 
 #### GET `/reports/day`
 
-**Z report for a day.**
+**Z report for a day.** All sessions of the branch that were opened on this business day, for every cashier. The day starts when the daily order number restarts, so a session that runs past midnight stays whole. An order counts in the session that created it; money counts in the session that received or returned it. sales leaves out open tables, cancelled and merged orders. While a session is still open, countedCash is null and the slip says NOT FINAL.
 
 Permission: `pos.reports.view`
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
-| `date` | YYYY-MM-DD | Branch local date |
+| `date` | YYYY-MM-DD | Optional. Default: the current business day |
 | `shiftId` | uuid | Optional. Only this shift |
 
 Response `data`:
@@ -1616,35 +1788,101 @@ Response `data`:
 ```json
 {
   "date": "2026-12-14",
-  "sessions": 3,
+  "from": "2026-12-13T22:00:00Z",
+  "to": "2026-12-14T22:00:00Z",
+  "sessions": 2,
+  "openSessions": 0,
+  "openingDifference": "0.00",
+  "expectedCash": "714.16",
+  "countedCash": "709.16",
+  "cashDifference": "-5.00",
+  "sales": {
+    "count": 5,
+    "gross": "333.34",
+    "refunded": "25.08",
+    "net": "308.26",
+    "discounts": "0.00",
+    "tax": "40.94",
+    "includedTax": "0.00",
+    "deliveryFees": "0.00",
+    "platformDue": "30.10"
+  },
+  "byOrderType": [
+    {
+      "orderType": "takeaway",
+      "count": 3,
+      "gross": "105.34",
+      "refunded": "25.08",
+      "net": "80.26"
+    },
+    {
+      "orderType": "dine_in",
+      "count": 2,
+      "gross": "228.00",
+      "refunded": "0.00",
+      "net": "228.00"
+    }
+  ],
+  "byPlatform": [
+    {
+      "groupModuleId": "gm1…",
+      "name": "Talabat",
+      "count": 1,
+      "gross": "30.10",
+      "refunded": "0.00",
+      "net": "30.10",
+      "due": "30.10"
+    }
+  ],
+  "byFinancialAccount": [
+    {
+      "id": "fa2…",
+      "name": "Visa",
+      "type": "card",
+      "payments": 2,
+      "received": "114.16",
+      "refunded": "25.08",
+      "net": "89.08"
+    },
+    {
+      "id": "fa1…",
+      "name": "Cash - Front counter",
+      "type": "cash",
+      "payments": 3,
+      "received": "100.16",
+      "refunded": "25.08",
+      "net": "75.08"
+    }
+  ],
+  "refunds": { "count": 2, "amount": "50.16" },
+  "voids": { "count": 1, "amount": "100.00" },
+  "cancelled": { "count": 1, "amount": "25.08" },
+  "openTables": { "count": 1, "amount": "114.00" },
+  "uncollectedDelivery": { "orders": 0, "amount": "0.00" },
   "byCashier": [
     {
       "cashierManId": "cm2…",
       "name": "Ahmed",
-      "shiftName": "Morning",
-      "sessions": 2,
-      "sales": "16190.00",
-      "expectedCash": "9750.00",
-      "countedCash": "9735.00",
-      "cashDifference": "-15.00"
-    },
-    {
-      "cashierManId": "cm5…",
-      "name": "Sara",
+      "cashierShiftId": "cs8…",
       "shiftName": "Morning",
       "sessions": 1,
-      "sales": "8400.00",
-      "expectedCash": "4200.00",
-      "countedCash": "4200.00",
-      "cashDifference": "0.00"
+      "openSessions": 0,
+      "orders": 5,
+      "sales": "308.26",
+      "openingDifference": "0.00",
+      "expectedCash": "575.08",
+      "countedCash": "570.08",
+      "cashDifference": "-5.00"
     }
   ],
-  "sales": { "count": 212, "net": "41230.00" },
-  "byOrderType": [],
-  "byFinancialAccount": [],
-  "cashDifference": "-15.00",
-  "voids": { "count": 4, "amount": "310.00" },
-  "refunds": { "count": 1, "amount": "115.00" }
+  "sessionList": [
+    {
+      "id": "s19…",
+      "number": "S-0142",
+      "…": "one row per session, with its sales and cash"
+    }
+  ],
+  "printJobs": [ { "type": "z_report", "copies": 1, "printerId": null } ]
 }
 ```
 
@@ -1661,10 +1899,20 @@ Response `data`:
 | 400 | `CASH_POINT_REQUIRED` | Starting a shift without cashPointId when the branch has several POS, or none | Show the returned list |
 | 409 | `CASH_POINT_INACTIVE` | The cash point was switched off by the admin | Pick another cash point |
 | 409 | `ACCOUNT_SHARED` | This POS shares its cash account with another POS | Ask the admin to give it its own cash account |
-| 409 | `INSUFFICIENT_BALANCE` | Cash out is more than the drawer holds | Lower the amount |
+| 409 | `INSUFFICIENT_BALANCE` | Cash out or a cash refund is more than the drawer holds | Lower the amount |
 | 403 | `CASHIER_NOT_LINKED` | An old cashier account that is not in /cashier-men | Ask the admin to create the cashier again |
-| 409 | `OPEN_ORDERS_EXIST` | Closing with open orders | List them, or transfer to a session |
-| 409 | `UNCOLLECTED_DELIVERY_CASH` | Closing while drivers hold cash | Collect, or close with a manager |
+| 409 | `OPEN_ORDERS_EXIST` | Closing a session whose tables are still open | List them. To hand them over, close again with leaveOpenOrders: true |
+| 409 | `UNSENT_ITEMS` | Printing the check, splitting or paying with items the kitchen did not get | Send or remove them |
+| 409 | `ORDER_EMPTY` | Printing the check or paying with no items | Add items or cancel the order |
+| 409 | `TABLE_INACTIVE` | The table or its hall is switched off | Refresh the table map |
+| 409 | `ITEM_NOT_SENT` | Voiding an item that was not sent | Change or remove it |
+| 409 | `VOID_QUANTITY` | More than what can still be voided | Use the returned available quantity |
+| 422 | `CHECK_REQUIRED` | Part payment on a split bill without checkId | Choose a check, or pay everything |
+| 422 | `CUSTOMER_REQUIRED` | Delivery without a customer | Open the customer screen |
+| 422 | `ADDRESS_REQUIRED` | Delivery checkout without an address | Choose or add an address |
+| 409 | `CUSTOMER_BLOCKED` | The restaurant or Keeto blocked this customer | Ask the admin |
+| 409 | `CUSTOMER_HAS_ACCOUNT` | Changing data the customer saved online | Add a new address instead |
+| 409 | `DRIVER_REQUIRED` | Sending a delivery out without a driver | Open the driver list |
 | 403 | `SHIFT_NOT_AVAILABLE` | Shift is inactive, of another branch, or outside its time (more than maxStartTime minutes before startTime, or after endTime) | Choose another shift |
 | 409 | `SHIFT_ALREADY_STARTED` | The cashier already has an open shift | Continue the returned shift |
 | 409 | `SHIFT_NOT_STARTED` | Opening a session before starting a shift | Show the start shift screen |
@@ -1686,7 +1934,13 @@ Response `data`:
 | 409 | `ALREADY_PAID` | Discount, merge or split after payment | Refund flow instead |
 | 409 | `PRICE_CHANGED` | expectedTotal differs from the server total at checkout | Show the new total and confirm |
 | 409 | `IDEMPOTENCY_CONFLICT` | Same key, different body | Generate a new key |
-| 422 | `FOOD_UNAVAILABLE` | Item off or out of stock | Remove the item |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | The Idempotency-Key header is missing | Send a new UUID for each payment or refund |
+| 400 | `PLATFORM_PAYS_LATER` | Payments sent for a platform with due on | Send no payments |
+| 409 | `ALREADY_REFUNDED` | Nothing is left to refund | Refresh the order |
+| 409 | `REFUND_QUANTITY` | More than the quantity that can still be refunded | Use the returned available quantity |
+| 409 | `ONLINE_ORDER` | A POS action on an online order | Change it from the admin panel |
+| 409 | `POS_ORDER` | The admin panel tried to change the status of a POS order | Change it from the POS |
+| 422 | `FOOD_UNAVAILABLE` | Item off, out of stock, or its choices are not valid (size, add-ons, weight) | Show the message and fix or remove the item |
 | 422 | `OUT_OF_ZONE` | Address outside delivery zones | Switch to takeaway or another address |
 | 422 | `PAYMENT_REQUIRED` | Takeaway checkout without full payment | Open payment |
 | 422 | `COUPON_INVALID` | Coupon expired, unknown or not allowed | Remove the coupon |
@@ -1703,13 +1957,13 @@ Each terminal joins the room of its branch after login.
 | **Event** | **Payload** | **When** |
 |---|---|---|
 | `shift.ended` | `{ cashierShiftId, name, expectedEndAt, timeEnded, overtimeMinutes, openSessions }` | Built. Shift time ended and the cashier is still open. Sent once, over the socket, to that cashier only. The app shows the dialog: Continue or Close shift |
-| `cart.updated` | `{ id, label, status, version }` | Cart held, changed, converted, abandoned or expired; refreshes the held list on every terminal |
-| `order.created` | `{ id, orderNumber, orderType, source }` | A new order, including online orders waiting to be accepted |
-| `order.updated` | `{ id, status, paymentStatus }` | Any status or payment change |
-| `order.assigned` | `{ id, deliveryManId }` | Driver assigned (also FCM to the driver) |
-| `table.updated` | `{ tableId, state, orderId }` | Table opened, moved, merged, billed or freed |
-| `kitchen.round` | `{ orderId, round, printerIds }` | Items sent, so a kitchen display can show them |
-| `menu.updated` | `{ version }` | Price, availability, module or platform changed; the backend cache is already cleared, so call /menu or /bootstrap again |
+| `cart.updated` | `{ id, label, status, version }` | Built. Cart held, resumed, converted or abandoned; refreshes the held list on every terminal |
+| `order.created` | `{ id, orderNumber, orderType, source }` | Built for POS orders. Refreshes the order list on every terminal of the branch |
+| `order.updated` | `{ id, status, paymentStatus }` | Built for POS orders. Any status or payment change |
+| `order.assigned` | `{ id, deliveryManId }` | Built. Driver chosen or changed (the driver also gets a push notification) |
+| `table.updated` | `{ tableId, state, orderId }` | Built. Table opened, moved, merged, billed or freed |
+| `kitchen.round` | `{ orderId, round, printerIds }` | Built. Items sent, so a kitchen display can show them |
+| `menu.updated` | `{ version }` | Not built yet. Price, availability, module or platform changed; call /menu or /bootstrap again |
 | `session.closed` | `{ sessionId }` | Refresh the open sessions on that cashier's terminals |
 
 ## PART 5: DECISIONS AND PENDING ITEMS
@@ -1719,7 +1973,7 @@ Each terminal joins the room of its branch after login.
 1. Login takes one `identifier`: phone, `userName` or email. Each is unique across all restaurants.
 2. `restaurantId` is inside `restaurant`, and `branchId` is inside `branch`.
 3. `/auth/me` is now `/auth/profile`.
-4. The backend caches the data, not the app.
+4. The app doesn't cache the data.
 5. Login does not start the shift. `POST /shifts/start` starts it and opens the first session in the same call. `POST /shifts/close` or logout closes it. Closing a session does not.
 6. Customers can be updated with `PUT`, and created with `addresses`.
 7. Held carts have their own endpoint, `GET /carts/held`.
@@ -1732,7 +1986,20 @@ Each terminal joins the room of its branch after login.
 14. `percentageType` is `increase` or `decrease`, and `due` is an on/off switch on each platform.
 15. Modules are switched in one branch, or in all branches at once.
 16. POS orders have their own daily number (1, 2, 3…), separate from online orders.
+17. A walk-in order has no customer: `orders.user_id` can be empty.
+18. A coupon limited per customer needs a customer on the cart. It is refused for a walk-in.
+19. Online and POS orders stay in one `orders` table.
+20. A delivery is paid in full at checkout or in full on delivery, never partly.
+21. Cash still with drivers doesn't block closing a session. Any later session of the branch can collect it.
+22. A partial refund doesn't return the delivery fee. Refunding everything does.
+23. An item on a table keeps the price it had when it was added.
+24. A session with open tables can close only with `leaveOpenOrders: true`. Any other session can take their payment.
+25. A check can't be printed, split or paid while items are waiting to be sent to the kitchen.
+26. In reports, an order counts in the session that created it, and money counts in the session that received it. A day is the sum of the sessions opened in it, and starts when the daily order number restarts.
 
-### Backend must fix before POS orders
+### Not built yet
 
-1. **`orders.user_id` is required.** Takeaway customers without a phone have no user, so it must allow empty.
+1. Manual discount.
+2. Dine-in: service charge, coupons, a captain login, and ordering from the table QR.
+3. Shipping companies and automatic dispatch for POS deliveries, and loyalty points for POS orders.
+4. Printers have no category or role. `printerId` is filled only when the branch has one printer; otherwise it is `null` and the app chooses.

@@ -3,7 +3,7 @@
     "_postman_id": "6d0f0c52-6f4b-4c0b-9d53-2a4c8b7f1e10",
     "name": "Keeto POS Management",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Two folders:\n\n- **Admin**: sets up the POS. Uses the admin token.\n- **POS**: what the cashier does. Uses the cashier token.\n\n## First run\n1. Set the variables baseUrl, adminEmail and adminPassword.\n2. Admin: Login, Get my branches, Create card account, Create POS, Create cashier, Create shift.\n3. POS: Login, Load the POS, Start shift, then sessions.\n\nTokens and ids are saved in the collection variables automatically. Run the requests one by one: running a whole folder also runs its Delete and Toggle requests.\n\nThe POS menu, cart, orders and payments are not in the backend yet, so they are not here."
+    "description": "Two folders:\n\n- **Admin**: sets up the POS. Uses the admin token.\n- **POS**: what the cashier does. Uses the cashier token.\n\n## First run\n1. Set the variables baseUrl, adminEmail and adminPassword.\n2. Admin: Login, Get my branches, Create card account, Create POS, Create cashier, Create shift.\n3. POS: Login, Load the POS, Start shift, Create cart, Checkout, then the order requests.\n\nTokens and ids are saved in the collection variables automatically. Run the requests one by one: running a whole folder also runs its Delete and Toggle requests.\n\nTakeaway, delivery and dine-in orders are built. For delivery, the branch needs a delivery zone and a driver. For dine-in, it needs a hall with two tables. The report of one session is in Sessions, Session cash summary."
   },
   "item": [
     {
@@ -851,7 +851,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"name\": \"أحمد إبراهيم\",\n  \"phone\": \"{{cashierIdentifier}}\",\n  \"password\": \"{{cashierPassword}}\",\n  \"branch_id\": \"{{branchId}}\",\n  \"roles\": [\n    \"pos.drawer.cash_movement\"\n  ],\n  \"report_perimission\": [\n    \"financial\"\n  ],\n  \"status\": true\n}",
+                  "raw": "{\n  \"name\": \"أحمد إبراهيم\",\n  \"phone\": \"{{cashierIdentifier}}\",\n  \"password\": \"{{cashierPassword}}\",\n  \"branch_id\": \"{{branchId}}\",\n  \"roles\": [\n    \"pos.drawer.cash_movement\",\n    \"pos.order.cancel\",\n    \"pos.order.refund\",\n    \"pos.order.void\",\n    \"pos.reports.view\"\n  ],\n  \"report_perimission\": [\n    \"financial\"\n  ],\n  \"status\": true\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -967,7 +967,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"name\": \"أحمد إبراهيم المعدل\",\n  \"roles\": [\n    \"pos.drawer.cash_movement\"\n  ]\n}",
+                  "raw": "{\n  \"name\": \"أحمد إبراهيم المعدل\",\n  \"roles\": [\n    \"pos.drawer.cash_movement\",\n    \"pos.order.cancel\",\n    \"pos.order.refund\",\n    \"pos.order.void\",\n    \"pos.reports.view\"\n  ]\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -3718,6 +3718,62 @@
                 }
               },
               "response": []
+            },
+            {
+              "name": "POS sales by branch, POS, cashier and day",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/report/pos?cashierManId={{cashierManId}}&shiftId={{shiftId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "report",
+                    "pos"
+                  ],
+                  "query": [
+                    {
+                      "key": "startDate",
+                      "value": "2026-12-01",
+                      "description": "Default: today",
+                      "disabled": true
+                    },
+                    {
+                      "key": "endDate",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "cashierId",
+                      "value": "{{cashPointId}}",
+                      "description": "POS id",
+                      "disabled": true
+                    },
+                    {
+                      "key": "cashierManId",
+                      "value": "{{cashierManId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "shiftId",
+                      "value": "{{shiftId}}",
+                      "description": "",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "Sales by order type, platform and account, with refunds, voids and cash differences. 366 days at most."
+              },
+              "response": []
             }
           ]
         }
@@ -3853,6 +3909,54 @@
                   ]
                 },
                 "description": "Modules, platforms, shifts (canStart), cash points, accounts and printers of the cashier's branch. Choose shiftId and cashPointId from it."
+              },
+              "response": []
+            },
+            {
+              "name": "Load the menu",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"menuFoodId\", data?.data?.foods?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/menu",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "menu"
+                  ],
+                  "query": [
+                    {
+                      "key": "groupModuleId",
+                      "value": "{{groupModuleId}}",
+                      "description": "Prices of a platform",
+                      "disabled": true
+                    },
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en | fr",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Saves the first product as menuFoodId for the cart. If it has a required choice (size), change the variable or add variations to the cart body."
               },
               "response": []
             }
@@ -4114,6 +4218,1920 @@
               "response": []
             }
           ]
+        },
+        {
+          "name": "5. Carts",
+          "item": [
+            {
+              "name": "Create cart",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cartId\", data?.data?.id);",
+                      "    save(\"cartVersion\", data?.data?.version);",
+                      "    save(\"cartTotal\", data?.data?.totalAmount);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"orderType\": \"takeaway\",\n  \"groupModuleId\": null,\n  \"couponCode\": null,\n  \"items\": [\n    {\n      \"foodId\": \"{{menuFoodId}}\",\n      \"quantity\": 2,\n      \"variations\": [],\n      \"addons\": [],\n      \"noteItemIds\": [],\n      \"note\": \"No onion\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts"
+                  ]
+                },
+                "description": "Needs an open session. variations: [{ variationId, optionIds: [] }]. addons: [{ addonId, quantity }]. For a product sold by weight add weight. Saves cartId, cartVersion and cartTotal."
+              },
+              "response": []
+            },
+            {
+              "name": "Change the cart",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cartId\", data?.data?.id);",
+                      "    save(\"cartVersion\", data?.data?.version);",
+                      "    save(\"cartTotal\", data?.data?.totalAmount);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"version\": {{cartVersion}},\n  \"items\": [\n    {\n      \"foodId\": \"{{menuFoodId}}\",\n      \"quantity\": 3\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}"
+                  ]
+                },
+                "description": "items is the full list: a line with an id is kept or changed, a line without an id is new, a missing line is removed. An old version returns CART_CHANGED with the latest cart."
+              },
+              "response": []
+            },
+            {
+              "name": "Hold the cart",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cartVersion\", data?.data?.version);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"holdLabel\": \"Blue shirt\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}/hold",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}",
+                    "hold"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Held carts",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/held",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "held"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Open a cart",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cartId\", data?.data?.id);",
+                      "    save(\"cartVersion\", data?.data?.version);",
+                      "    save(\"cartTotal\", data?.data?.totalAmount);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}"
+                  ]
+                },
+                "description": "Prices are checked again. warnings says what changed."
+              },
+              "response": []
+            },
+            {
+              "name": "Print the check before payment",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}/print-check",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}",
+                    "print-check"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Checkout with cash",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"orderId\", data?.data?.order?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"expectedTotal\": \"{{cartTotal}}\",\n  \"payments\": [\n    {\n      \"financialAccountId\": \"{{cashAccountId}}\",\n      \"amount\": \"{{cartTotal}}\",\n      \"tendered\": \"{{cartTotal}}\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}/checkout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}",
+                    "checkout"
+                  ]
+                },
+                "description": "Idempotency-Key is new on every send. In the app, keep the same key when you retry the same payment. Card, wallet and bank payments need reference. For a platform with due on, send no payments."
+              },
+              "response": []
+            },
+            {
+              "name": "Abandon the cart",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Customer left\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}"
+                  ]
+                },
+                "description": "Refused with CART_CONVERTED after checkout."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "6. Orders",
+          "item": [
+            {
+              "name": "Orders of the branch",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "accepted,preparing",
+                      "description": "One or more, with commas",
+                      "disabled": true
+                    },
+                    {
+                      "key": "source",
+                      "value": "pos",
+                      "description": "pos | online | all",
+                      "disabled": true
+                    },
+                    {
+                      "key": "orderType",
+                      "value": "takeaway",
+                      "disabled": true
+                    },
+                    {
+                      "key": "sessionId",
+                      "value": "{{sessionId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "groupModuleId",
+                      "value": "{{groupModuleId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "from",
+                      "value": "2026-12-01",
+                      "disabled": true
+                    },
+                    {
+                      "key": "to",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Order details",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Preparing",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"preparing\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Ready",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"ready\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Completed",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"completed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Print again",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/print?type=receipt",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "print"
+                  ],
+                  "query": [
+                    {
+                      "key": "type",
+                      "value": "receipt",
+                      "description": "receipt | kitchen | void",
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Refund everything left",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"financialAccountId\": \"{{cashAccountId}}\",\n  \"reason\": \"Cold food\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/refund",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "refund"
+                  ]
+                },
+                "description": "For a completed or cancelled order. For some items add items: [{ orderItemId, quantity }]. The cashier needs pos.order.refund in roles."
+              },
+              "response": []
+            },
+            {
+              "name": "Cancel an order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Customer changed their mind\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "cancel"
+                  ]
+                },
+                "description": "Takeaway: while accepted or preparing. Delivery: until it is delivered. Then use the refund to return the money. The cashier needs pos.order.cancel in roles."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "7. Customers",
+          "item": [
+            {
+              "name": "Delivery zones",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"zoneId\", data?.data?.[0]?.zoneId);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/delivery/zones",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "delivery",
+                    "zones"
+                  ]
+                },
+                "description": "Zones of the branch with their fee. Saves the first one as zoneId."
+              },
+              "response": []
+            },
+            {
+              "name": "Create customer",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// A new phone each time, so it never clashes with an existing customer",
+                      "pm.collectionVariables.set(\"customerPhone\", \"011\" + Math.floor(10000000 + Math.random() * 89999999));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"customerId\", data?.data?.id);",
+                      "    save(\"addressId\", data?.data?.addresses?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Mona Adel\",\n  \"phone\": \"{{customerPhone}}\",\n  \"addresses\": [\n    {\n      \"title\": \"Home\",\n      \"street\": \"Abbas El Akkad\",\n      \"number\": \"12\",\n      \"floor\": \"3\",\n      \"zoneId\": \"{{zoneId}}\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/customers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "customers"
+                  ]
+                },
+                "description": "An address needs lat and lng, or a zoneId."
+              },
+              "response": []
+            },
+            {
+              "name": "Find a customer",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/customers?phone={{customerPhone}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "customers"
+                  ],
+                  "query": [
+                    {
+                      "key": "phone",
+                      "value": "{{customerPhone}}",
+                      "description": "At least 4 digits",
+                      "disabled": false
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "description": "Name",
+                      "disabled": true
+                    },
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Customer details",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/customers/{{customerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "customers",
+                    "{{customerId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update customer",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Mona Adel Ali\",\n  \"addresses\": [\n    {\n      \"id\": \"{{addressId}}\",\n      \"floor\": \"4\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/customers/{{customerId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "customers",
+                    "{{customerId}}"
+                  ]
+                },
+                "description": "An address with an id is updated, one without an id is added, and the others stay."
+              },
+              "response": []
+            },
+            {
+              "name": "Customer addresses",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/customers/{{customerId}}/addresses",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "customers",
+                    "{{customerId}}",
+                    "addresses"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delivery fee of an address",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"addressId\": \"{{addressId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/delivery/quote",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "delivery",
+                    "quote"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "8. Delivery",
+          "item": [
+            {
+              "name": "Create delivery cart",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cartId\", data?.data?.id);",
+                      "    save(\"cartVersion\", data?.data?.version);",
+                      "    save(\"cartTotal\", data?.data?.totalAmount);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"orderType\": \"delivery\",\n  \"customerId\": \"{{customerId}}\",\n  \"addressId\": \"{{addressId}}\",\n  \"items\": [\n    {\n      \"foodId\": \"{{menuFoodId}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts"
+                  ]
+                },
+                "description": "The total includes the delivery fee."
+              },
+              "response": []
+            },
+            {
+              "name": "Checkout, cash on delivery",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"orderId\", data?.data?.order?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"expectedTotal\": \"{{cartTotal}}\",\n  \"payments\": []\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}/checkout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}",
+                    "checkout"
+                  ]
+                },
+                "description": "To pay now, send the full amount in payments, as in Checkout with cash."
+              },
+              "response": []
+            },
+            {
+              "name": "Drivers",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"deliveryManId\", data?.data?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/delivery-men",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "delivery-men"
+                  ],
+                  "query": [
+                    {
+                      "key": "available",
+                      "value": "true",
+                      "description": "Only drivers with no active order",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Saves the first driver as deliveryManId."
+              },
+              "response": []
+            },
+            {
+              "name": "Assign driver",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"deliveryManId\": \"{{deliveryManId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/assign",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "assign"
+                  ]
+                },
+                "description": "Also changes the driver, until the order is picked up."
+              },
+              "response": []
+            },
+            {
+              "name": "Delivery preparing",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"preparing\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delivery ready",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"ready\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Out for delivery",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"out_for_delivery\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                },
+                "description": "The driver app does the same with picked-up."
+              },
+              "response": []
+            },
+            {
+              "name": "Delivered",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"delivered\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "status"
+                  ]
+                },
+                "description": "The driver app does the same with delivered."
+              },
+              "response": []
+            },
+            {
+              "name": "Collect cash from the driver",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"note\": \"\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/collect-cash",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "collect-cash"
+                  ]
+                },
+                "description": "Without amount, the whole total is collected. Less than the total needs a note."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "9. Dine-in",
+          "item": [
+            {
+              "name": "Table map",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"posTableId\", data?.data?.halls?.[0]?.tables?.[0]?.id);",
+                      "    save(\"otherTableId\", data?.data?.halls?.[0]?.tables?.[1]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/tables",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "tables"
+                  ],
+                  "query": [
+                    {
+                      "key": "hallId",
+                      "value": "{{hallId}}",
+                      "description": "One hall",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Saves the first two tables as posTableId and otherTableId. If they are busy, change the variables."
+              },
+              "response": []
+            },
+            {
+              "name": "Open a table",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"orderId\", data?.data?.id);",
+                      "    save(\"orderItemId\", data?.data?.items?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"tableId\": \"{{posTableId}}\",\n  \"guests\": 3,\n  \"items\": [\n    {\n      \"foodId\": \"{{menuFoodId}}\",\n      \"quantity\": 2\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders"
+                  ]
+                },
+                "description": "Optional: captainId, customerId, note. Nothing goes to the kitchen yet."
+              },
+              "response": []
+            },
+            {
+              "name": "Change an unsent item",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"quantity\": 3,\n  \"note\": \"Well done\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/items/{{orderItemId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "items",
+                    "{{orderItemId}}"
+                  ]
+                },
+                "description": "quantity 0 removes the item."
+              },
+              "response": []
+            },
+            {
+              "name": "Send to the kitchen",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/send-to-kitchen",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "send-to-kitchen"
+                  ]
+                },
+                "description": "Sends only what was not sent before, as a new round."
+              },
+              "response": []
+            },
+            {
+              "name": "Add items",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    {\n      \"foodId\": \"{{menuFoodId}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/items",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "items"
+                  ]
+                },
+                "description": "Send to the kitchen again after this."
+              },
+              "response": []
+            },
+            {
+              "name": "Print a kitchen round again",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/print?type=kitchen&round=1",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "print"
+                  ],
+                  "query": [
+                    {
+                      "key": "type",
+                      "value": "kitchen",
+                      "description": "receipt | kitchen | void",
+                      "disabled": false
+                    },
+                    {
+                      "key": "round",
+                      "value": "1",
+                      "description": "",
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Void a sent item",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"quantity\": 1,\n  \"reason\": \"Wrong item\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/items/{{orderItemId}}/void",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "items",
+                    "{{orderItemId}}",
+                    "void"
+                  ]
+                },
+                "description": "The cashier needs pos.order.void in roles."
+              },
+              "response": []
+            },
+            {
+              "name": "Move to another table",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"toTableId\": \"{{otherTableId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/move-table",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "move-table"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Open a second table",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"otherOrderId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"tableId\": \"{{posTableId}}\",\n  \"guests\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders"
+                  ]
+                },
+                "description": "To try Merge."
+              },
+              "response": []
+            },
+            {
+              "name": "Merge the second table",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"sourceOrderIds\": [\n    \"{{otherOrderId}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/merge",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "merge"
+                  ]
+                },
+                "description": "Its items and guests move to this order, and its table is free."
+              },
+              "response": []
+            },
+            {
+              "name": "Print the check of the table",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/print-check",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "print-check"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Split the bill equally",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"checkId\", data?.data?.checks?.[0]?.id);",
+                      "    save(\"checkTotal\", data?.data?.checks?.[0]?.total);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"mode\": \"equal\",\n  \"parts\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/split",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "split"
+                  ]
+                },
+                "description": "By items: {mode: items, checks: [{items: [{orderItemId, quantity}]}]}. Back to one bill: {mode: none}."
+              },
+              "response": []
+            },
+            {
+              "name": "Pay one check",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"orderBalance\", data?.data?.balance);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"checkId\": \"{{checkId}}\",\n  \"payments\": [\n    {\n      \"financialAccountId\": \"{{cashAccountId}}\",\n      \"amount\": \"{{checkTotal}}\",\n      \"tendered\": \"{{checkTotal}}\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/payments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "payments"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Pay the rest of the bill",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"payments\": [\n    {\n      \"financialAccountId\": \"{{cashAccountId}}\",\n      \"amount\": \"{{orderBalance}}\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/payments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "payments"
+                  ]
+                },
+                "description": "When nothing is left to pay, the order completes and the table is free."
+              },
+              "response": []
+            },
+            {
+              "name": "Cancel a table opened by mistake",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Opened by mistake\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{otherOrderId}}/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{otherOrderId}}",
+                    "cancel"
+                  ]
+                },
+                "description": "Run Open a second table first. Before anything is sent to the kitchen, no permission is needed."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "10. Reports",
+          "item": [
+            {
+              "name": "Day report",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/reports/day?date=2026-12-23&shiftId={{shiftId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "reports",
+                    "day"
+                  ],
+                  "query": [
+                    {
+                      "key": "date",
+                      "value": "2026-12-23",
+                      "description": "Default: today",
+                      "disabled": false
+                    },
+                    {
+                      "key": "shiftId",
+                      "value": "{{shiftId}}",
+                      "description": "Only this shift",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "All cashiers of the branch, with a slip to print. The cashier needs pos.reports.view in roles."
+              },
+              "response": []
+            }
+          ]
         }
       ]
     }
@@ -4256,6 +6274,91 @@
     },
     {
       "key": "sessionId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "menuFoodId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cartId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cartVersion",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cartTotal",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "zoneId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "customerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "customerPhone",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "addressId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "deliveryManId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "posTableId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "otherTableId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderItemId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "otherOrderId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "checkId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "checkTotal",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderBalance",
       "value": "",
       "type": "string"
     }

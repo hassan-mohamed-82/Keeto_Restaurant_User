@@ -69,7 +69,9 @@ create cart → (print check) → checkout + pay → kitchen → ready → compl
 | 2 | `PUT /carts/:id` | Only if the customer changes something |
 | 3 | `POST /carts/:id/print-check` | Optional. Prints the check before payment |
 | 4 | `POST /carts/:id/checkout` | Takes the payment, creates the order, prints the kitchen ticket and the receipt |
-| 5 | `PATCH /orders/:id/status` | `ready`, then `completed` when the customer takes it |
+| 5 | `PATCH /orders/:id/status` | `preparing`, then `ready`, then `completed` when the customer takes it |
+
+**A mistake after payment?** `POST /orders/:id/cancel` stops the order, then `POST /orders/:id/refund` returns the money. A completed order can be refunded too, fully or by item.
 
 **The customer needs to wait?** `POST /carts/:id/hold` saves the cart and frees the screen. Later, `GET /carts/held` shows the waiting carts, `GET /carts/:id` opens one, and the cashier continues from step 2 or 4 on any terminal.
 
@@ -83,7 +85,7 @@ Same as takeaway, with two differences:
 ## 6. Delivery
 
 ```
-find customer → cart with address → checkout → kitchen → ready → driver → delivered → collect cash → completed
+find customer → cart with address → checkout → kitchen → driver → out for delivery → delivered → collect cash → completed
 ```
 
 | **Step** | **Call** | **What it does** |
@@ -92,9 +94,16 @@ find customer → cart with address → checkout → kitchen → ready → drive
 | 2 | `POST /customers` or `PUT /customers/:id` | Adds a new customer with addresses, or updates an old one |
 | 3 | `POST /carts` | Sends customer, address and items. The total includes the delivery fee |
 | 4 | `POST /carts/:id/checkout` | Creates the order. Payment can wait (cash on delivery) |
-| 5 | `PATCH /orders/:id/status` | `ready` when the kitchen finishes |
-| 6 | `POST /orders/:id/assign` | Gives the order to a driver |
-| 7 | `POST /orders/:id/collect-cash` | Driver returns the cash. It enters the drawer and the order is completed |
+| 5 | `PATCH /orders/:id/status` | `preparing`, then `ready` when the kitchen finishes |
+| 6 | `GET /delivery-men`, then `POST /orders/:id/assign` | Gives the order to a driver |
+| 7 | Driver app, or `PATCH /orders/:id/status` | `out_for_delivery`, then `delivered` |
+| 8 | `POST /orders/:id/collect-cash` | Driver returns the cash. It enters the drawer and the order is completed |
+
+**Already paid?** The order is completed when it is delivered. Skip step 8.
+
+**No location for the address?** `GET /delivery/zones` lists the zones, and the address is saved with a `zoneId`.
+
+**The customer refused the order?** `POST /orders/:id/cancel` works until it is delivered, and frees the driver.
 
 ## 7. Dine-in
 
@@ -105,12 +114,20 @@ open table → add items → send to kitchen → (more rounds) → print check �
 | **Step** | **Call** | **What it does** |
 |---|---|---|
 | 1 | `GET /tables` | Shows free and busy tables |
-| 2 | `POST /orders` | Opens the table |
+| 2 | `POST /orders` | Opens the table with the number of guests. Items are optional here |
 | 3 | `POST /orders/:id/items` | Adds items. Nothing goes to the kitchen yet |
 | 4 | `POST /orders/:id/send-to-kitchen` | Prints only the new items. Repeat 3 and 4 for each round |
 | 5 | `POST /orders/:id/print-check` | Prints the check |
 | 6 | `POST /orders/:id/split` | Optional. Splits the bill |
-| 7 | `POST /orders/:id/payments` | Takes the payment. When nothing is left to pay, the table becomes free |
+| 7 | `POST /orders/:id/payments` | Takes the payment, all or part. When nothing is left to pay, the table becomes free |
+
+**Before the kitchen gets an item,** `PATCH /orders/:id/items/:itemId` changes it, and quantity 0 removes it. **After that,** `POST /orders/:id/items/:itemId/void` takes it off with a reason.
+
+**Guests change place?** `POST /orders/:id/move-table`. **Two tables pay together?** `POST /orders/:id/merge`.
+
+**Opened the wrong table?** `POST /orders/:id/cancel` frees it.
+
+**The session ends but guests are still eating?** Close it with `leaveOpenOrders: true`. The next cashier takes the payment.
 
 ## 8. End of the shift
 
@@ -131,6 +148,9 @@ The notice is the socket event `shift.ended`, sent once to that cashier. The app
 | 2 | `POST /sessions/:id/close` | Cashier enters the counted cash. The difference is saved. Repeat for each open session. **The shift stays open** |
 | 3 | `POST /shifts/close` | **Closes this cashier's shift** and stays logged in, so another shift can start. Other cashiers continue |
 | 4 | `POST /auth/logout` | Logs out. It also closes the shift if it is still open |
+| 5 | `GET /reports/day` | The whole day for all cashiers of the branch. Needs `pos.reports.view` |
+
+Steps 1 to 3 and 5 also return a slip to print in `printJobs`.
 
 **Closing a session and closing the shift are different.** Closing a session counts one drawer. Closing the shift adds up all its sessions. It is refused while a session is still open.
 

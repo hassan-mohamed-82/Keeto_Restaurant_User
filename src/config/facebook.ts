@@ -77,6 +77,7 @@ export const verifyFacebookToken = async (req: Request, res: Response) => {
         totalOrders: 0,
         isGuest: false,
         authProvider: "facebook",
+        posRestaurantId: null,
       };
     } else {
       // 👤 Login (existing user)

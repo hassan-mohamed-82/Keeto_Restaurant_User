@@ -1,0 +1,456 @@
+import { createHash } from "crypto";
+import { Request } from "express";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { v4 as uuidv4 } from "uuid";
+import { db } from "../models/connection";
+import {
+    branches, captainOrders, cashierFinancialAccounts, cashiers, deliveryMen, discounts, FinancialAccounts, food, halls, hallTables, orderChecks,
+    orderItems, orderPayments, orderRefunds, orders, posSessions, printers, restaurants, users, type CheckItem, type PosSession,
+} from "../models/schema";
+import { BadRequest, ConflictError, NotFound } from "../Errors";
+import type { CashierMan } from "../middlewares/cashierAuth";
+import { lockAccounts, postLedgerEntry, type DbTx } from "./financialLedger.helper";
+import { getLocalizedName, type Language } from "./localization.helper";
+import { fromCents, toCents, toPositiveCents } from "./money.helper";
+import { priceToCents } from "./posCatalog.helper";
+import { unprocessable, type CartLineInput, type PricedLine } from "./posPricing.helper";
+import { notifyPosBranch } from "../services/socket/socketService";
+import { SOCKET_EVENTS } from "../services/socket/socketEvents";
+import type { CheckoutPayment } from "../validation/pos/carts";
+
+type Db = DbTx | typeof db;
+export type OrderRow = typeof orders.$inferSelect;
+
+export const parseJson = <T>(value: unknown, fallback: T): T => {
+    if (typeof value !== "string") return (value as T) ?? fallback;
+    try {
+        return JSON.parse(value) ?? fallback;
+    } catch {
+        return fallback;
+    }
+};
+
+// ─── Request ─────────────────────────────────────────────────────────────
+
+/** Scoped to the cashier, so two people can't collide on a key. */
+export const readIdempotencyKey = (req: Request, cashier: CashierMan) => {
+    const key = req.get("Idempotency-Key")?.trim();
+    if (!key || key.length > 50) {
+        throw new BadRequest("Header Idempotency-Key is required (a new UUID, at most 50 characters)", { reason: "IDEMPOTENCY_KEY_REQUIRED" });
+    }
+    return `pos:${cashier.id}:${key}`;
+};
+
+export const hashRequest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+export const keyConflict = () =>
+    new ConflictError("This Idempotency-Key was used for a different request", { reason: "IDEMPOTENCY_CONFLICT" });
+
+export const requireOpenSession = async (cashier: CashierMan) => {
+    const rows = await db.select({ id: posSessions.id }).from(posSessions)
+        .where(and(eq(posSessions.cashierManId, cashier.id), eq(posSessions.status, "open")));
+    if (!rows.length) throw new ConflictError("Open a session first", { reason: "SESSION_NOT_OPEN" });
+    return rows.map((r) => r.id);
+};
+
+/** The drawer that takes the money: X-Session-Id, or the only open session. */
+export const pickSession = async (req: Request, cashier: CashierMan) => {
+    const open = await requireOpenSession(cashier);
+    const asked = req.get("X-Session-Id")?.trim();
+    if (asked) {
+        if (!open.includes(asked)) throw new ConflictError("This session is not open", { reason: "SESSION_NOT_OPEN" });
+        return asked;
+    }
+    if (open.length > 1) throw unprocessable("Choose the drawer: send X-Session-Id", "SESSION_REQUIRED", { sessionIds: open });
+    return open[0];
+};
+
+/** Locked first in every money transaction, so the session can't close halfway. */
+export const lockSession = async (tx: DbTx, id: string, branchId: string): Promise<PosSession> => {
+    const [session] = await tx.select().from(posSessions).where(eq(posSessions.id, id)).limit(1).for("update");
+    if (!session || session.status !== "open") throw new ConflictError("This session is closed", { reason: "SESSION_NOT_OPEN" });
+    if (session.branchId !== branchId) throw new ConflictError("This session belongs to another branch", { reason: "SESSION_NOT_OPEN" });
+    return session;
+};
+
+/** Locks the accounts and checks that this POS may use them. */
+export const lockPosAccounts = async (tx: DbTx, session: PosSession, ids: string[]) => {
+    const refuse = (accountId: string) =>
+        unprocessable("This account is off or not linked to this POS", "ACCOUNT_NOT_IN_POS", { financialAccountId: accountId });
+    const [pos] = await tx.select({ cash: cashiers.financialAccountId }).from(cashiers).where(eq(cashiers.id, session.cashierId)).limit(1);
+    const links = await tx.select({ id: cashierFinancialAccounts.financialAccountId }).from(cashierFinancialAccounts)
+        .where(eq(cashierFinancialAccounts.cashierId, session.cashierId));
+    const allowed = new Set([pos?.cash, ...links.map((l) => l.id)]);
+    for (const id of ids) if (!allowed.has(id)) throw refuse(id);
+
+    const accounts = await lockAccounts(tx, session.restaurantId, ids);
+    for (const a of accounts.values()) if (!a.isActive || !a.type || a.branchId !== session.branchId) throw refuse(a.id);
+    return accounts;
+};
+
+// ─── Payments ────────────────────────────────────────────────────────────
+
+export type PaymentInput = { accountId: string; cents: number; tendered: number | null; reference: string | null };
+
+export const parsePayments = (payments: CheckoutPayment[]): PaymentInput[] => payments.map((p) => ({
+    accountId: p.financialAccountId, cents: toPositiveCents(p.amount),
+    tendered: p.tendered === undefined || p.tendered === null || p.tendered === "" ? null : toPositiveCents(p.tendered, "tendered"),
+    reference: p.reference || null,
+}));
+
+/** Checks the accounts, saves one row per payment and adds each to its account. */
+export const savePayments = async (tx: DbTx, params: {
+    session: PosSession; orderId: string; cashierManId: string; payments: PaymentInput[]; checkId?: string | null; key?: string; hash?: string;
+}) => {
+    const { session, orderId, payments } = params;
+    const accounts = await lockPosAccounts(tx, session, payments.map((p) => p.accountId));
+    for (const p of payments) {
+        const account = accounts.get(p.accountId)!;
+        if (account.type !== "cash" && p.tendered !== null && p.tendered !== p.cents) {
+            throw unprocessable("Only cash can be more than the amount", "PAYMENT_EXCEEDS_BALANCE");
+        }
+        if (account.type !== "cash" && !p.reference) {
+            throw unprocessable(`"${account.name}" needs the transaction number`, "REFERENCE_REQUIRED", { financialAccountId: account.id });
+        }
+        if (p.tendered !== null && p.tendered < p.cents) throw new BadRequest("tendered can't be less than amount");
+    }
+    for (const [i, p] of payments.entries()) {
+        await tx.insert(orderPayments).values({
+            id: uuidv4(), orderId, financialAccountId: p.accountId, sessionId: session.id, amount: fromCents(p.cents),
+            tendered: p.tendered === null ? null : fromCents(p.tendered),
+            changeAmount: fromCents(p.tendered === null ? 0 : p.tendered - p.cents), reference: p.reference, createdBy: params.cashierManId,
+            checkId: params.checkId ?? null, idempotencyKey: i === 0 ? params.key ?? null : null, requestHash: params.hash ?? null,
+        });
+        await postLedgerEntry(tx, {
+            restaurantId: session.restaurantId, accountId: p.accountId, cashierId: session.cashierId, sessionId: session.id,
+            cents: p.cents, type: "sale", referenceType: "order", referenceId: orderId, note: p.reference, createdBy: params.cashierManId,
+        });
+    }
+};
+
+// ─── Lines ───────────────────────────────────────────────────────────────
+
+export const newLineInput = (item: any): CartLineInput => ({
+    id: uuidv4(), foodId: item.foodId, quantity: item.quantity ?? 1,
+    weight: item.weight === undefined || item.weight === null ? null : String(item.weight),
+    variations: item.variations ?? [], addons: item.addons ?? [], noteItemIds: item.noteItemIds ?? [], note: item.note || null,
+});
+
+export const lineNote = (line: PricedLine, lang: Language) =>
+    [...line.noteItems.map((n) => getLocalizedName(n, lang)), line.input.note].filter(Boolean).join(", ") || null;
+
+/** Saves the priced lines with their names and prices as they are now. Returns the new ids. */
+export const insertOrderItems = async (tx: DbTx, orderId: string, lines: PricedLine[]) => {
+    // ids مرتبة، فتظهر الأصناف في الطلب والتذكرة بنفس ترتيب السلة
+    const ids = lines.map(() => uuidv4()).sort();
+    if (!lines.length) return ids;
+    await tx.insert(orderItems).values(lines.map((l, i) => ({
+        id: ids[i], orderId, foodId: l.food.id, quantity: l.input.quantity,
+        basePrice: fromCents(l.baseCents), variationsPrice: fromCents(l.optionsCents), addonsPrice: fromCents(l.addonsCents),
+        totalPrice: fromCents(l.lineCents), note: lineNote(l, "en"),
+        variations: l.options.map((o) => ({
+            variationId: o.variationId, variationName: o.variation.name, variationNameAr: o.variation.nameAr, variationNameFr: o.variation.nameFr,
+            optionId: o.optionId, optionName: o.name, optionNameAr: o.nameAr, optionNameFr: o.nameFr,
+            additionalPrice: fromCents(o.cents), price: fromCents(o.cents), priceMode: o.priceMode,
+        })),
+        addons: l.addons.map((a) => ({
+            addonId: a.addonId, id: a.addonId, name: a.name, nameAr: a.nameAr, nameFr: a.nameFr, price: fromCents(a.cents), quantity: a.quantity,
+        })),
+        orderedWeight: l.weight, finalWeight: l.weight, weightUnit: l.weight === null ? null : l.food.row.weight_unit ?? "kg" as const,
+    })));
+    return ids;
+};
+
+export const countDiscountUse = async (tx: DbTx, ids: string[]) => {
+    for (const id of ids) {
+        await tx.update(discounts).set({ usedCount: sql`COALESCE(${discounts.usedCount}, 0) + 1` }).where(eq(discounts.id, id));
+    }
+};
+
+export const branchSnapshotOf = (branch: typeof branches.$inferSelect | undefined) => (branch ? {
+    id: branch.id, name: branch.name, nameAr: branch.nameAr, nameFr: branch.nameFr, address: branch.address,
+    addressAr: branch.addressAr, addressFr: branch.addressFr, phone: branch.phoneNumber, zoneId: branch.zoneId,
+} : null);
+
+// ─── Order object ────────────────────────────────────────────────────────
+
+const lineName = (item: { name: string; nameAr: string; nameFr: string }, lang: Language) => getLocalizedName(item, lang);
+
+export const loadOrderParts = async (conn: Db, orderIds: string[]) => {
+    const [items, payments, refunds] = await Promise.all([
+        conn.select({ item: orderItems, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr }).from(orderItems)
+            .innerJoin(food, eq(food.id, orderItems.foodId)).where(inArray(orderItems.orderId, orderIds))
+            // جولات المطبخ بالترتيب، وما لم يُرسل بعد في الآخر
+            .orderBy(sql`${orderItems.round} IS NULL`, asc(orderItems.round), asc(orderItems.id)),
+        conn.select({ payment: orderPayments, accountName: FinancialAccounts.name, type: FinancialAccounts.type }).from(orderPayments)
+            .innerJoin(FinancialAccounts, eq(FinancialAccounts.id, orderPayments.financialAccountId))
+            .where(inArray(orderPayments.orderId, orderIds)).orderBy(asc(orderPayments.createdAt), asc(orderPayments.id)),
+        conn.select().from(orderRefunds).where(inArray(orderRefunds.orderId, orderIds)).orderBy(asc(orderRefunds.createdAt)),
+    ]);
+    return { items, payments, refunds };
+};
+export type OrderParts = Awaited<ReturnType<typeof loadOrderParts>>;
+
+export const findBranchOrder = async (branchId: string, id: string): Promise<OrderRow> => {
+    const [order] = await db.select().from(orders).where(and(eq(orders.id, id), eq(orders.branchId, branchId))).limit(1);
+    if (!order) throw new NotFound("Order not found");
+    return order;
+};
+
+/** POS actions never touch an online order: it has its own payment, wallet and points rules. */
+export const lockPosOrder = async (tx: DbTx, branchId: string, id: string) => {
+    const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), eq(orders.branchId, branchId))).limit(1).for("update");
+    if (!order) throw new NotFound("Order not found");
+    if (!order.posStatus) throw new ConflictError("This is an online order. Change it from the admin panel", { reason: "ONLINE_ORDER" });
+    return order;
+};
+
+export const orderStatus = (o: OrderRow) => o.posStatus ?? o.status;
+export const orderPaymentStatus = (o: OrderRow) =>
+    o.posPaymentStatus ?? (o.paymentStatus === "paid" ? "paid" : "unpaid");
+
+export const notifyPosOrder = (order: OrderRow) => notifyPosBranch(order.branchId!, SOCKET_EVENTS.POS_ORDER_UPDATED, {
+    id: order.id, status: orderStatus(order), paymentStatus: orderPaymentStatus(order),
+});
+
+/** Choices of one line as text, for the screen and the ticket. */
+export const describeLine = (item: typeof orderItems.$inferSelect, lang: Language) => {
+    const pick = (o: any, key: string) => getLocalizedName({ name: o[key] ?? "", nameAr: o[`${key}Ar`], nameFr: o[`${key}Fr`] }, lang);
+    const variations = parseJson<any[]>(item.variations, []);
+    const addons = parseJson<any[]>(item.addons, []);
+    return {
+        variations: (Array.isArray(variations) ? variations : []).map((v) => ({
+            variationId: v.variationId, name: pick(v, "variationName"), optionId: v.optionId, option: pick(v, "optionName"),
+        })),
+        addons: (Array.isArray(addons) ? addons : []).map((a) => ({
+            addonId: a.addonId ?? a.id, name: pick(a, "name"), quantity: a.quantity ?? 1,
+        })),
+    };
+};
+
+export const presentCheck = (c: typeof orderChecks.$inferSelect) => ({
+    id: c.id, number: c.number, label: `Check ${c.number}`, total: c.amount, balance: c.paidAt ? "0.00" : c.amount,
+    status: c.paidAt ? "paid" as const : "unpaid" as const, paidAt: c.paidAt, items: parseJson<CheckItem[] | null>(c.items, null),
+});
+
+export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) => {
+    const [parts, [customer], [driver], [table], [captain], checks] = await Promise.all([
+        loadOrderParts(conn, [order.id]),
+        order.userId
+            ? conn.select({ id: users.id, name: users.name, phone: users.phone }).from(users).where(eq(users.id, order.userId)).limit(1)
+            : Promise.resolve([]),
+        order.deliveryManId
+            ? conn.select({ id: deliveryMen.id, name: deliveryMen.name, phone: deliveryMen.phone }).from(deliveryMen)
+                .where(eq(deliveryMen.id, order.deliveryManId)).limit(1)
+            : Promise.resolve([]),
+        order.tableId
+            ? conn.select({ id: hallTables.id, number: hallTables.tblNumber, hallId: halls.id, hallName: halls.name }).from(hallTables)
+                .innerJoin(halls, eq(halls.id, hallTables.hallId)).where(eq(hallTables.id, order.tableId)).limit(1)
+            : Promise.resolve([]),
+        order.captainId
+            ? conn.select({ id: captainOrders.id, name: captainOrders.name }).from(captainOrders).where(eq(captainOrders.id, order.captainId)).limit(1)
+            : Promise.resolve([]),
+        order.posStatus && order.orderType === "dine_in"
+            ? conn.select().from(orderChecks).where(eq(orderChecks.orderId, order.id)).orderBy(asc(orderChecks.number))
+            : Promise.resolve([]),
+    ]);
+    const total = priceToCents(order.totalAmount);
+    const paid = order.posStatus
+        ? parts.payments.reduce((t, p) => t + toCents(p.payment.amount), 0)
+        : orderPaymentStatus(order) === "paid" ? total : 0;
+    const refunded = parts.refunds.reduce((t, r) => t + toCents(r.amount), 0);
+    return {
+        id: order.id,
+        orderNumber: order.orderNumber,
+        dailyOrderNumber: order.dailyOrderNumber,
+        orderType: order.orderType,
+        orderSource: order.orderSource,
+        status: orderStatus(order),
+        paymentStatus: orderPaymentStatus(order),
+        sessionId: order.posSessionId,
+        cashierManId: order.cashierManId,
+        groupModuleId: order.groupModuleId,
+        customer: customer ?? null,
+        delivery: order.orderType === "delivery" ? {
+            addressId: order.addressId,
+            address: parseJson<Record<string, any> | null>(order.shippingAddress, null),
+            driver: driver ?? null,
+            shippingStatus: order.shippingStatus,
+            isCashCollected: !!order.isCashCollected,
+            cashCollectedAt: order.cashCollectedAt,
+        } : null,
+        // للصالة فقط
+        dineIn: order.posStatus && order.orderType === "dine_in" ? {
+            table: table ?? null, guests: order.guests, captain: captain ?? null, mergedIntoId: order.mergedIntoId,
+            checks: checks.map(presentCheck),
+        } : null,
+        items: parts.items.map(({ item, ...n }) => ({
+            id: item.id,
+            foodId: item.foodId,
+            name: lineName(n, lang),
+            quantity: item.quantity,
+            weight: item.orderedWeight,
+            weightUnit: item.weightUnit,
+            unitPrice: fromCents(item.quantity ? Math.round(priceToCents(item.totalPrice) / item.quantity) : 0),
+            lineTotal: item.totalPrice,
+            ...describeLine(item, lang),
+            note: item.note,
+            refundedQuantity: item.refundedQuantity,
+            round: item.round,
+            sentAt: item.sentAt,
+            voidedQuantity: item.voidedQuantity,
+        })),
+        couponCode: order.couponCode,
+        subtotal: order.subtotal,
+        discountAmount: order.discountAmount ?? "0.00",
+        serviceCharge: "0.00",
+        deliveryFee: order.deliveryFee ?? "0.00",
+        taxAmount: order.taxAmount,
+        includedTaxAmount: order.includedTaxAmount,
+        totalAmount: order.totalAmount,
+        paidAmount: fromCents(paid),
+        refundedAmount: fromCents(refunded),
+        // المنصة تدفع لاحقاً، والطلب الملغي لا يُطلب دفعه
+        balance: fromCents(order.isPlatformDue || order.status === "cancelled" ? 0 : Math.max(0, total - paid)),
+        payments: parts.payments.map(({ payment, accountName, type }) => ({
+            id: payment.id, financialAccountId: payment.financialAccountId, accountName, type, amount: payment.amount,
+            tendered: payment.tendered, change: payment.changeAmount, reference: payment.reference, checkId: payment.checkId,
+        })),
+        note: order.note,
+        cancelReason: order.cancelReason,
+        createdAt: order.createdAt,
+    };
+};
+export type PresentedOrder = Awaited<ReturnType<typeof presentOrder>>;
+
+// ─── Printing ────────────────────────────────────────────────────────────
+
+export type PrintLine = { text: string; bold?: boolean; size?: number };
+type PrintItem = {
+    name: string; quantity: number; weight: string | null; weightUnit: string | null; lineTotal: string; note: string | null;
+    variations: { name: string; option: string }[]; addons: { name: string; quantity: number }[];
+};
+
+const itemLines = (item: PrintItem, withPrice: boolean): PrintLine[] => [
+    {
+        text: `${item.quantity} x ${item.name}${item.weight ? ` (${Number(item.weight)} ${item.weightUnit ?? "kg"})` : ""}`
+            + (withPrice ? `  ${item.lineTotal}` : ""),
+        bold: !withPrice,
+    },
+    ...item.variations.map((v) => ({ text: `  ${v.name}: ${v.option}` })),
+    ...item.addons.map((a) => ({ text: `  + ${a.quantity > 1 ? `${a.quantity} x ` : ""}${a.name}` })),
+    ...(item.note ? [{ text: `  - ${item.note}` }] : []),
+];
+
+type Totals = { subtotal: string; discountAmount: string; taxAmount: string; deliveryFee: string; totalAmount: string };
+const totalLines = (t: Totals): PrintLine[] => [
+    { text: `Subtotal  ${t.subtotal}` },
+    ...(priceToCents(t.discountAmount) ? [{ text: `Discount  -${t.discountAmount}` }] : []),
+    ...(priceToCents(t.taxAmount) ? [{ text: `Tax  ${t.taxAmount}` }] : []),
+    ...(priceToCents(t.deliveryFee) ? [{ text: `Delivery  ${t.deliveryFee}` }] : []),
+    { text: `Total  ${t.totalAmount}`, bold: true, size: 2 },
+];
+
+/** Who and where, for the driver's receipt. */
+const deliveryLines = (view: PresentedOrder): PrintLine[] => {
+    const a = view.delivery?.address;
+    if (!a) return [];
+    return [
+        { text: `${view.customer?.name ?? ""}  ${a.phone ?? view.customer?.phone ?? ""}`.trim(), bold: true },
+        { text: [a.addressZoneName, a.street, a.building].filter(Boolean).join(", ") },
+        ...(a.floor || a.apartment ? [{ text: [a.floor && `Floor ${a.floor}`, a.apartment && `Apt ${a.apartment}`].filter(Boolean).join(", ") }] : []),
+        ...(a.landmark ? [{ text: String(a.landmark) }] : []),
+    ];
+};
+
+/** A printer has no role yet, so the server names it only when the branch has one. null = the app chooses. */
+export const printHeader = async (conn: Db, restaurantId: string, branchId: string) => {
+    const [[r], [b], list] = await Promise.all([
+        conn.select({ name: restaurants.name }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1),
+        conn.select({ name: branches.name }).from(branches).where(eq(branches.id, branchId)).limit(1),
+        conn.select({ id: printers.id }).from(printers).where(and(eq(printers.restaurantId, restaurantId), eq(printers.branchId, branchId))).limit(2),
+    ]);
+    return { title: [{ text: r?.name ?? "", bold: true, size: 2 }, { text: b?.name ?? "" }] as PrintLine[], printerId: list.length === 1 ? list[0].id : null };
+};
+
+export const buildCheckJob = async (conn: Db, cart: { restaurantId: string; branchId: string; label: string | null }, items: PrintItem[], totals: Totals) => {
+    const { title, printerId } = await printHeader(conn, cart.restaurantId, cart.branchId);
+    return {
+        printerId, type: "check" as const, copies: 1,
+        lines: [
+            ...title, { text: `CHECK${cart.label ? ` ${cart.label}` : ""} - NOT PAID`, bold: true },
+            ...items.flatMap((i) => itemLines(i, true)), ...totalLines(totals),
+        ],
+    };
+};
+
+const orderHead = (order: OrderRow, view: PresentedOrder): PrintLine[] => [
+    { text: `#${order.dailyOrderNumber ?? order.orderNumber}  ${String(order.orderType).toUpperCase().replace("_", " ")}`, bold: true, size: 2 },
+    ...(view.dineIn ? [{
+        text: [view.dineIn.table && `Table ${view.dineIn.table.number}`, view.dineIn.guests && `Guests ${view.dineIn.guests}`, view.dineIn.captain?.name]
+            .filter(Boolean).join("  "),
+        bold: true, size: 2,
+    }] : []),
+];
+
+/** The kitchen paper of one round, or of the items just voided. */
+export const buildKitchenJob = async (
+    conn: Db, order: OrderRow, view: PresentedOrder, items: PresentedOrder["items"], what: { round: number } | { reason: string }
+) => {
+    const { printerId } = await printHeader(conn, order.restaurantId, order.branchId!);
+    const isVoid = "reason" in what;
+    return {
+        printerId, type: isVoid ? "void" as const : "kitchen" as const, copies: 1, round: isVoid ? undefined : what.round,
+        lines: [
+            ...(isVoid ? [{ text: "VOID", bold: true, size: 2 }] : []), ...orderHead(order, view),
+            { text: isVoid ? what.reason : `Round ${what.round}` }, ...items.flatMap((i) => itemLines(i, false)),
+        ],
+    };
+};
+
+/** The bill before payment, or one part of a split bill. A paid part prints as its receipt. */
+export const buildBillJob = async (conn: Db, order: OrderRow, view: PresentedOrder, check?: ReturnType<typeof presentCheck>) => {
+    const { title, printerId } = await printHeader(conn, order.restaurantId, order.branchId!);
+    const items = view.items.filter((i) => i.quantity > 0);
+    const mine = check?.items?.flatMap((c) => {
+        const item = items.find((i) => i.id === c.orderItemId);
+        return item ? [{ ...item, quantity: c.quantity, lineTotal: fromCents(Math.round((priceToCents(item.lineTotal) * c.quantity) / item.quantity)) }] : [];
+    });
+    const paid = check?.status === "paid";
+    return {
+        printerId, type: paid ? "receipt" as const : "check" as const, copies: 1,
+        lines: [
+            ...title, ...orderHead(order, view), { text: `${check ? check.label.toUpperCase() : "CHECK"} - ${paid ? "PAID" : "NOT PAID"}`, bold: true },
+            ...(mine ?? items).flatMap((i) => itemLines(i, true)),
+            ...(mine ? [] : totalLines({ ...view })),
+            ...(check
+                ? [{ text: `This check  ${check.total}`, bold: true, size: 2 }]
+                : priceToCents(view.paidAmount) ? [{ text: `Paid  ${view.paidAmount}` }, { text: `To pay  ${view.balance}`, bold: true, size: 2 }] : []),
+        ] as PrintLine[],
+    };
+};
+
+export const buildOrderJobs = async (conn: Db, order: OrderRow, view: PresentedOrder, types: ("kitchen" | "receipt" | "void")[]) => {
+    const { title, printerId } = await printHeader(conn, order.restaurantId, order.branchId!);
+    const number = orderHead(order, view);
+    const items = view.items.filter((i) => i.quantity > 0);
+    // المطبخ لا يعرف شيئاً عما لم يُرسل
+    const cooked = view.dineIn ? items.filter((i) => i.sentAt) : items;
+    return types.map((type) => ({
+        printerId, type, copies: 1, round: type === "kitchen" ? 1 : undefined,
+        lines: type === "receipt"
+            ? [
+                ...title, ...number, { text: order.orderNumber }, ...deliveryLines(view), ...items.flatMap((i) => itemLines(i, true)), ...totalLines({ ...view }),
+                ...view.payments.flatMap((p) => [
+                    { text: `${p.accountName}  ${p.tendered ?? p.amount}` },
+                    ...(priceToCents(p.change) ? [{ text: `Change  ${p.change}` }] : []),
+                ]),
+                ...(view.delivery && priceToCents(view.balance) ? [{ text: `COLLECT CASH  ${view.balance}`, bold: true, size: 2 }] : []),
+                ...(order.isPlatformDue ? [{ text: "Paid by the platform" }] : []),
+            ]
+            : [
+                ...(type === "void" ? [{ text: "CANCELLED", bold: true, size: 2 }] : []),
+                ...number, ...cooked.flatMap((i) => itemLines(i, false)),
+            ],
+    }));
+};

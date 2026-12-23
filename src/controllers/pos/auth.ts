@@ -11,7 +11,7 @@ import { findOpenShift, listOpenSessions, presentShift } from "../../helpers/pos
 import { findCashierByIdentifier } from "../../helpers/cashierIdentity.helper";
 import { parseJsonArray } from "../../helpers/localization.helper";
 import { getCashier } from "../../middlewares/cashierAuth";
-import { closeOpenShift } from "./shifts";
+import { closeOpenShift, withShiftReport } from "./shifts";
 
 /** Cashiers created from /cashier-men. The shift is not started here. */
 const loginCashierMan = async (res: Response, cashier: typeof cashierMen.$inferSelect, fcmToken?: string | null) => {
@@ -216,7 +216,7 @@ export const logoutCashier = async (_req: Request, res: Response) => {
         await tx.update(cashierMen).set({ fcmToken: null }).where(eq(cashierMen.id, cashier.id));
         return closed;
     });
-    return SuccessResponse(res, { message: shift ? "Logged out, shift closed" : "Logged out", data: { shift } });
+    return SuccessResponse(res, { message: shift ? "Logged out, shift closed" : "Logged out", data: { shift: shift && await withShiftReport(cashier, shift) } });
 };
 
 // GET /auth/profile

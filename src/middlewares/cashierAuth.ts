@@ -30,9 +30,13 @@ const loadCashier = catchAsync(async (req: Request, res: Response, next: NextFun
 
 export const cashierOnly: RequestHandler[] = [authenticated, loadCashier];
 
-export const cashierPermission = (permission: string): RequestHandler => (_req, res, next) => {
-    if (!parseJsonArray(getCashier(res).roles).includes(permission)) {
+export const assertCashierPermission = (cashier: CashierMan, permission: string) => {
+    if (!parseJsonArray(cashier.roles).includes(permission)) {
         throw new ForbiddenError("You don't have permission for this", { reason: "PERMISSION_DENIED", permission });
     }
+};
+
+export const cashierPermission = (permission: string): RequestHandler => (_req, res, next) => {
+    assertCashierPermission(getCashier(res), permission);
     next();
 };

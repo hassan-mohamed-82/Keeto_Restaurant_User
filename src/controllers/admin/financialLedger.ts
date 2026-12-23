@@ -11,7 +11,7 @@ import { FinancialAccount, lockAccounts, postLedgerEntry } from "../../helpers/f
 import { fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
 import { buildCashReport } from "../../helpers/cashReport.helper";
 
-const getRestaurantId = (req: Request): string => {
+export const getRestaurantId = (req: Request): string => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
     if (!restaurantId) throw new UnauthorizedError("Unauthorized");
     return restaurantId;
@@ -21,7 +21,7 @@ const getRestaurantId = (req: Request): string => {
 const userBranch = (req: Request): string | undefined =>
     req.user?.type === "owner" ? undefined : req.user?.branchId || undefined;
 
-const resolveBranch = (req: Request): string | undefined => {
+export const resolveBranch = (req: Request): string | undefined => {
     const own = userBranch(req);
     const requested = req.query.branchId as string | undefined;
     if (own && requested && requested !== own) {

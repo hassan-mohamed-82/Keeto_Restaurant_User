@@ -19,6 +19,9 @@ import { parseFilterDate } from "../../utils/filterDate";
 import { sendPushNotification } from "../../utils/notifications";
 import { settleDeliveredOrder } from "../../services/restaurantWalletService";
 import { rejectOrderByCourier } from "../../services/shipping/dispatchEngine";
+import { moveByDriver } from "../../helpers/posDelivery.helper";
+import { notifyPosOrder } from "../../helpers/posOrder.helper";
+import { runPosTx } from "../../helpers/posSession.helper";
 import { notifyShippingCompany, notifyOrderTracking } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
 
@@ -285,6 +288,12 @@ export const markOrderPickedUp = async (req: Request, res: Response) => {
         throw new NotFound("Order not found or not assigned to you");
     }
 
+    // POS order: its own status, no platform wallet
+    if (order.posStatus) {
+        notifyPosOrder(await runPosTx((tx) => moveByDriver(tx, order.id, deliveryManId, "out_for_delivery")));
+        return SuccessResponse(res, { message: "Order marked as picked up successfully" });
+    }
+
     if (order.status === "out_for_delivery" || order.shippingStatus === "picked_up") {
         throw new BadRequest("Order has already been picked up");
     }
@@ -367,6 +376,11 @@ export const markOrderDelivered = async (req: Request, res: Response) => {
         .limit(1);
 
     if (!existingOrder) throw new NotFound("Order not found or not assigned to you");
+
+    if (existingOrder.posStatus) {
+        notifyPosOrder(await runPosTx((tx) => moveByDriver(tx, existingOrder.id, deliveryManId, "delivered")));
+        return SuccessResponse(res, { message: "Order has been marked as delivered successfully" });
+    }
 
     const currentStatus = existingOrder.status as string;
 
@@ -498,6 +512,12 @@ export const rejectOrderCourierEndpoint = async (req: Request, res: Response) =>
 
     if (!order) {
         throw new NotFound("Order not found or not assigned to you");
+    }
+
+    // الكاشير يختار سائقاً آخر، بدون توزيع تلقائي
+    if (order.posStatus) {
+        notifyPosOrder(await runPosTx((tx) => moveByDriver(tx, order.id, deliveryManId, "reject")));
+        return SuccessResponse(res, { message: "Order rejected. The restaurant will choose another driver" });
     }
 
     if (order.status === "delivered" || order.status === "cancelled") {

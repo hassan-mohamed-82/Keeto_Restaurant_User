@@ -1,0 +1,147 @@
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { v4 as uuidv4 } from "uuid";
+import { db } from "../models/connection";
+import {
+    halls, hallTables, orderChecks, orderEvents, orderItems, orderPayments, orders, type OrderCheck, type PosOrderEvent,
+} from "../models/schema";
+import { BadRequest, ConflictError, NotFound } from "../Errors";
+import type { DbTx } from "./financialLedger.helper";
+import { fromCents, toCents } from "./money.helper";
+import { priceToCents } from "./posCatalog.helper";
+import { lockPosOrder, notifyPosOrder, parseJson, type OrderRow } from "./posOrder.helper";
+import { resolveOrderTaxes } from "./tax.helper";
+import { notifyPosBranch } from "../services/socket/socketService";
+import { SOCKET_EVENTS } from "../services/socket/socketEvents";
+
+export type ItemRow = typeof orderItems.$inferSelect;
+
+/** A table is busy while its order has one of these. hall_tables.occupied only follows it. */
+export const ON_TABLE = ["open", "billing"] as const;
+
+export const findTableOrder = async (conn: DbTx | typeof db, tableId: string) => {
+    const [row] = await conn.select({ id: orders.id, orderNumber: orders.orderNumber }).from(orders)
+        .where(and(eq(orders.tableId, tableId), inArray(orders.posStatus, [...ON_TABLE]))).limit(1);
+    return row;
+};
+
+/** Locks a table of the branch. Two cashiers opening the same table wait here for each other. */
+export const lockFreeTable = async (tx: DbTx, branchId: string, id: string) => {
+    const [table] = await tx.select().from(hallTables).where(eq(hallTables.id, id)).limit(1).for("update");
+    const [hall] = table ? await tx.select().from(halls).where(and(eq(halls.id, table.hallId), eq(halls.branchId, branchId))).limit(1) : [];
+    if (!table || !hall) throw new NotFound("Table not found in your branch");
+    if (!table.status || !hall.status) throw new ConflictError("This table is switched off", { reason: "TABLE_INACTIVE" });
+    const busy = await findTableOrder(tx, id);
+    if (busy) throw new ConflictError(`Table ${table.tblNumber} is busy`, { reason: "TABLE_OCCUPIED", orderId: busy.id });
+    return { table, hall };
+};
+
+export const setOccupied = async (tx: DbTx, tableId: string | null, occupied: boolean) => {
+    if (tableId) await tx.update(hallTables).set({ occupied }).where(eq(hallTables.id, tableId));
+};
+
+/** Admin changes that would take the table away from guests who are sitting on it. */
+export const assertNoOpenOrder = async (where: { tableId: string } | { hallId: string }) => {
+    const [busy] = await db.select({ number: hallTables.tblNumber }).from(orders)
+        .innerJoin(hallTables, eq(hallTables.id, orders.tableId))
+        .where(and(
+            inArray(orders.posStatus, [...ON_TABLE]),
+            "tableId" in where ? eq(hallTables.id, where.tableId) : eq(hallTables.hallId, where.hallId),
+        )).limit(1);
+    if (busy) throw new ConflictError(`Table ${busy.number} has an open order. Close it on the POS first`, { reason: "TABLE_OCCUPIED" });
+};
+
+export const lockDineIn = async (tx: DbTx, branchId: string, id: string) => {
+    const order = await lockPosOrder(tx, branchId, id);
+    if (order.orderType !== "dine_in") throw new ConflictError("This is not a dine-in order", { reason: "INVALID_TRANSITION", status: order.posStatus });
+    if (order.posStatus !== "open" && order.posStatus !== "billing") {
+        throw new ConflictError(`This order is ${order.posStatus}`, { reason: "INVALID_TRANSITION", status: order.posStatus });
+    }
+    return order;
+};
+
+export const loadItems = async (tx: DbTx, orderId: string) =>
+    tx.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.id));
+export const loadChecks = async (tx: DbTx, orderId: string) =>
+    tx.select().from(orderChecks).where(eq(orderChecks.orderId, orderId)).orderBy(asc(orderChecks.number));
+
+export const paidCents = async (tx: DbTx, orderId: string) => {
+    const [row] = await tx.select({ total: sql<string>`COALESCE(SUM(${orderPayments.amount}), 0)` }).from(orderPayments)
+        .where(eq(orderPayments.orderId, orderId));
+    return toCents(row.total);
+};
+
+export const assertNothingUnsent = (items: ItemRow[]) => {
+    const unsent = items.filter((i) => !i.sentAt);
+    if (unsent.length) {
+        throw new ConflictError("Some items were not sent to the kitchen. Send or remove them first", {
+            reason: "UNSENT_ITEMS", orderItemIds: unsent.map((i) => i.id),
+        });
+    }
+    if (!items.some((i) => i.quantity > 0)) throw new ConflictError("This order has no items", { reason: "ORDER_EMPTY" });
+};
+
+/** How much of each item is on a check that was already paid. */
+export const paidQuantities = (checks: OrderCheck[]) => {
+    const map = new Map<string, number>();
+    for (const c of checks) {
+        if (!c.paidAt) continue;
+        for (const i of parseJson<{ orderItemId: string; quantity: number }[]>(c.items, [])) {
+            map.set(i.orderItemId, (map.get(i.orderItemId) ?? 0) + i.quantity);
+        }
+    }
+    return map;
+};
+
+export const dropUnpaidChecks = async (tx: DbTx, orderId: string) => {
+    await tx.delete(orderChecks).where(and(eq(orderChecks.orderId, orderId), isNull(orderChecks.paidAt)));
+};
+
+/**
+ * New totals after the items changed. Item prices stay as they were when added; tax is on what is
+ * left now. Unpaid checks and a printed bill are no longer right, so they are dropped.
+ */
+export const recalculate = async (tx: DbTx, order: OrderRow): Promise<OrderRow> => {
+    const items = await tx.select().from(orderItems).where(and(eq(orderItems.orderId, order.id), gt(orderItems.quantity, 0)));
+    const subtotal = items.reduce((t, i) => t + toCents(i.totalPrice), 0);
+    const taxes = await resolveOrderTaxes({
+        restaurantId: order.restaurantId, branchId: order.branchId, orderSource: "pos", executor: tx,
+        items: items.map((i) => ({ foodId: i.foodId, totalPrice: i.totalPrice })),
+    });
+    await dropUnpaidChecks(tx, order.id);
+    const changes = {
+        subtotal: fromCents(subtotal), taxAmount: fromCents(priceToCents(taxes.taxAmount)),
+        includedTaxAmount: fromCents(priceToCents(taxes.includedTaxAmount)), taxDetails: taxes.taxes,
+        totalAmount: fromCents(subtotal + priceToCents(taxes.taxAmount)),
+    };
+    await tx.update(orders).set({ ...changes, posStatus: "open" }).where(eq(orders.id, order.id));
+    return { ...order, ...changes, posStatus: "open" };
+};
+
+/** Paid in full: closes the order and frees its table. */
+export const completeDineIn = async (tx: DbTx, order: OrderRow): Promise<OrderRow> => {
+    const now = new Date();
+    const changes = {
+        posStatus: "completed", status: "delivered", posPaymentStatus: "paid", paymentStatus: "paid", statusChangedAt: now, deliveredAt: now,
+    } as const;
+    await dropUnpaidChecks(tx, order.id);
+    await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+    await setOccupied(tx, order.tableId, false);
+    return { ...order, ...changes };
+};
+
+export const logOrderEvent = async (tx: DbTx, orderId: string, type: PosOrderEvent, createdBy: string, data: Record<string, unknown>) => {
+    await tx.insert(orderEvents).values({ id: uuidv4(), orderId, type, data, createdBy });
+};
+
+export const notifyTable = (branchId: string, tableId: string | null, state: "free" | "occupied" | "billing", orderId: string | null) => {
+    if (tableId) notifyPosBranch(branchId, SOCKET_EVENTS.POS_TABLE_UPDATED, { tableId, state, orderId });
+};
+
+/** Tells every terminal how the order and its table are now. */
+export const notifyDineIn = (order: OrderRow) => {
+    notifyPosOrder(order);
+    const busy = order.posStatus === "open" || order.posStatus === "billing";
+    notifyTable(order.branchId!, order.tableId, busy ? (order.posStatus === "billing" ? "billing" : "occupied") : "free", busy ? order.id : null);
+};
+
+export const badItem = (id: string) => new BadRequest(`Item ${id} is not in this order`);

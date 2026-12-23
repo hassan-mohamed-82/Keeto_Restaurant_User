@@ -32,5 +32,7 @@ export const users = mysqlTable("users", {
     isGuest: boolean("is_guest").default(false).notNull(),
     authProvider: mysqlEnum("auth_provider", ["guest", "email", "google", "facebook", "apple", "phone_otp"]).default("email"),
     totalOrders: int("total_orders").default(0),
+    // The restaurant that added this customer from its POS. null = an online account
+    posRestaurantId: char("pos_restaurant_id", { length: 36 }),
     createdAt: timestamp("created_at").defaultNow(),
 });

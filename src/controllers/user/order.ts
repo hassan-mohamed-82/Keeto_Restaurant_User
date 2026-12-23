@@ -21,7 +21,7 @@ import {
     zones,
     addons
 } from "../../models/schema";
-import { eq, and, inArray, sql, desc, gte } from "drizzle-orm";
+import { eq, and, inArray, sql, desc, gte, isNull } from "drizzle-orm";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
@@ -709,6 +709,7 @@ export const checkout = async (req: Request | any, res: Response) => {
             .where(
                 and(
                     eq(orders.restaurantId, restaurantId),
+                    isNull(orders.posStatus), // POS orders have their own numbers
                     gte(orders.createdAt, dailyOrderResetStart)
                 )
             );
@@ -1095,6 +1096,7 @@ export const cancelOrder = async (req: Request | any, res: Response) => {
     // 1. جلب الطلب والتأكد أنه للمستخدم وأنه قابل للإلغاء
     const [order] = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.userId, userId))).limit(1);
     if (!order) throw new NotFound("Order not found");
+    if (order.posStatus) throw new BadRequest("Please call the restaurant to cancel this order");
     if (!["pending", "accepted"].includes(order.status as string)) {
         throw new BadRequest("Order cannot be cancelled at this stage");
     }

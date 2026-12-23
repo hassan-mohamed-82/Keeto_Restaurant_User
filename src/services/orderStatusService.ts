@@ -14,7 +14,7 @@ import {
 } from "../models/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
-import { NotFound } from "../Errors";
+import { ConflictError, NotFound } from "../Errors";
 import { handleCancelledOrder, settleDeliveredOrder } from "./restaurantWalletService";
 import { releaseCourierForOrder, dispatchOrder } from "./shipping/dispatchEngine";
 import { sendPushNotification } from "../utils/notifications";
@@ -63,6 +63,7 @@ const safe = async (label: string, fn: () => unknown | Promise<unknown>) => {
 // ---------------------------------------------------------------------------
 
 async function refundWalletIfPaid(tx: Tx, order: OrderRow) {
+    if (!order.userId) return;
     const [walletTx] = await tx
         .select()
         .from(userWalletTransactions)
@@ -265,6 +266,11 @@ export async function changeOrderStatus(params: ChangeOrderStatusParams): Promis
         const [existing] = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
         if (!existing) throw new NotFound("Order not found");
 
+        // Money and stock of a POS order are handled on the POS only
+        if (existing.posStatus) {
+            throw new ConflictError("This is a POS order. Change it from the POS", { reason: "POS_ORDER" });
+        }
+
         const currentStatus = existing.status as string;
         if (currentStatus === status) return null;
         if (expectedCurrentStatuses && !expectedCurrentStatuses.includes(currentStatus)) return null;
@@ -320,10 +326,11 @@ export async function changeOrderStatus(params: ChangeOrderStatusParams): Promis
 
     // Push to customer
     const msg = buildUserMessage(existingOrder, status, cancel?.reasonText ?? null);
-    await safe("pushUser", () =>
+    const customerId = existingOrder.userId;
+    if (customerId) await safe("pushUser", () =>
         sendPushNotification({
             recipientType: "user",
-            recipientId: existingOrder.userId,
+            recipientId: customerId,
             branchId: existingOrder.branchId || null,
             title: msg.title,
             body: msg.body,

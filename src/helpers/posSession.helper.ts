@@ -13,13 +13,16 @@ type Db = DbTx | typeof db;
  *   cashiers inserting next to each other.
  * - A deadlock with other work (an admin transfer) rolls everything back, so it is safe to retry.
  */
-export const runOpeningTx = async <T>(branchId: string, work: (tx: DbTx) => Promise<T>): Promise<T> => {
+export const runOpeningTx = <T>(branchId: string, work: (tx: DbTx) => Promise<T>): Promise<T> => runPosTx(async (tx) => {
+    await tx.select({ id: branches.id }).from(branches).where(eq(branches.id, branchId)).for("update");
+    return work(tx);
+});
+
+/** Read committed, and tried again after a deadlock. `work` must only touch the database. */
+export const runPosTx = async <T>(work: (tx: DbTx) => Promise<T>): Promise<T> => {
     for (let attempt = 1; ; attempt++) {
         try {
-            return await db.transaction(async (tx) => {
-                await tx.select({ id: branches.id }).from(branches).where(eq(branches.id, branchId)).for("update");
-                return work(tx);
-            }, { isolationLevel: "read committed" });
+            return await db.transaction(work, { isolationLevel: "read committed" });
         } catch (err: any) {
             if ((err?.cause ?? err)?.code !== "ER_LOCK_DEADLOCK" || attempt === 3) throw err;
         }

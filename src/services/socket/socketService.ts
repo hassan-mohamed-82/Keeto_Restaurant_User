@@ -356,6 +356,7 @@ export const initSocket = (httpServer: HttpServer): Server => {
         // POS cashier room: only this cashier's own devices
         if (user.type === "cashier") {
             socket.join(`cashier:${user.id}`);
+            if (user.branchId) socket.join(`pos_branch:${user.branchId}`);
         }
 
         // Shipping company room: ONLY shipping_company users join (Phase 7.2)
@@ -431,6 +432,13 @@ export const notifyShippingCompany = (companyId: string, event: string, data: an
 export const notifyCashier = (cashierManId: string, event: string, data: any) => {
     if (io) {
         io.to(`cashier:${cashierManId}`).emit(event, data);
+    }
+};
+
+/** Every POS terminal of the branch. */
+export const notifyPosBranch = (branchId: string, event: string, data: any) => {
+    if (io) {
+        io.to(`pos_branch:${branchId}`).emit(event, data);
     }
 };
 

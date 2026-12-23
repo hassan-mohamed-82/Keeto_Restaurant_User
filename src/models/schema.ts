@@ -53,6 +53,8 @@ export * from "./schema/admin/financialTransactions";
 export * from "./schema/admin/cashierFinancialAccounts";
 export * from "./schema/admin/groupModules";
 export * from "./schema/admin/posSessions";
+export * from "./schema/admin/posDineIn";
+export * from "./schema/admin/posCarts";
 export * from "./schema/admin/pointsProducts";
 export * from "./schema/admin/userPointsTransactions";
 export * from "./schema/admin/delivery_man";

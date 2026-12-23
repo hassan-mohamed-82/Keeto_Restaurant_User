@@ -1,3 +1,4 @@
+import { assertNoOpenOrder } from "../../helpers/posDineIn.helper";
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { hallTables, halls, branches } from "../../models/schema";
@@ -372,6 +373,8 @@ export const updateHallTable = async (req: Request, res: Response) => {
         if (!targetHall) {
             throw new BadRequest("Invalid hall selected: hall not found or does not belong to your restaurant");
         }
+        // قد تكون الصالة في فرع آخر
+        await assertNoOpenOrder({ tableId: id });
     }
 
     const updateData: Partial<typeof hallTables.$inferInsert> = {};
@@ -422,6 +425,8 @@ export const deleteHallTable = async (req: Request, res: Response) => {
     if (!existing) {
         throw new NotFound("Hall table not found");
     }
+
+    await assertNoOpenOrder({ tableId: id });
 
     // Delete QR code image file first before removing database record
     if (existing.qr) {
@@ -493,6 +498,7 @@ export const toggleHallTableOccupied = async (req: Request, res: Response) => {
     }
 
     const newOccupied = !existing.occupied;
+    if (!newOccupied) await assertNoOpenOrder({ tableId: id });
 
     await db
         .update(hallTables)

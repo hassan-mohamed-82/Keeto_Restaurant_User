@@ -23,5 +23,7 @@ export const cashMovementSchema = z.object({
 
 export const closeSessionSchema = z.object({
     countedCash: money,
+    // true = close although tables of this session are still open. Another session takes their payment
+    leaveOpenOrders: z.boolean().optional(),
     note: z.string().trim().max(500).optional().nullable(),
 });

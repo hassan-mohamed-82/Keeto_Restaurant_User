@@ -43,7 +43,7 @@ const io = initSocket(httpServer);
 app.use(cors({
   origin: "*",
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "Accept-Language", "Idempotency-Key", "X-Session-Id", "X-Device-Id"],
   preflightContinue: false,
   optionsSuccessStatus: 204,
 }));

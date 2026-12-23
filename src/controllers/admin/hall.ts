@@ -1,3 +1,4 @@
+import { assertNoOpenOrder } from "../../helpers/posDineIn.helper";
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
 import { halls, branches } from "../../models/schema";
@@ -429,6 +430,7 @@ export const deleteHall = async (req: Request, res: Response) => {
     if (!existing) {
         throw new NotFound("Hall not found");
     }
+    await assertNoOpenOrder({ hallId: id });
 
     await db
         .delete(halls)

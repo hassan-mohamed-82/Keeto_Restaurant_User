@@ -278,7 +278,8 @@ export function initOrderDelayAlertCron() {
                     and(
                         gte(orders.createdAt, oneDayAgo),
                         or(eq(orders.isDelayEmailSent, false), isNull(orders.isDelayEmailSent)),
-                        inArray(orders.status, ["pending", "accepted", "preparing", "out_for_delivery"])
+                        inArray(orders.status, ["pending", "accepted", "preparing", "out_for_delivery"]),
+                        isNull(orders.posStatus)
                     )
                 )
                 .limit(50);

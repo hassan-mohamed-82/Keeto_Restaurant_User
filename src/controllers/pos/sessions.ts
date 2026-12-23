@@ -1,15 +1,17 @@
 import { Request, Response } from "express";
-import { and, eq, max, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
-import { cashiers, FinancialAccounts, financialTransactions, posSessions, type CashierShift } from "../../models/schema";
+import { cashiers, FinancialAccounts, financialTransactions, hallTables, orders, posSessions, type CashierShift } from "../../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { DbTx, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
 import { fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
 import {
-    findOpenSessionOfPos, findOpenShift, listOpenSessions, lockOpenShift, runOpeningTx, presentSession, sessionNumber,
+    findOpenSessionOfPos, findOpenShift, listOpenSessions, lockOpenShift, runOpeningTx, runPosTx, presentSession, sessionNumber,
 } from "../../helpers/posSession.helper";
+import { buildPosReport, buildSessionSlip } from "../../helpers/posReport.helper";
+import { ON_TABLE } from "../../helpers/posDineIn.helper";
 import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 
 const lockOwnSession = async (tx: DbTx, cashierManId: string, id: string) => {
@@ -132,7 +134,7 @@ export const addCashMovement = async (req: Request, res: Response) => {
     const { type, reason } = req.body;
     const cents = toPositiveCents(req.body.amount);
 
-    const data = await db.transaction(async (tx) => {
+    const data = await runPosTx(async (tx) => {
         const session = await lockOwnSession(tx, cashier.id, req.params.id);
         const entry = await postLedgerEntry(tx, {
             restaurantId: session.restaurantId, accountId: session.financialAccountId, cashierId: session.cashierId,
@@ -144,13 +146,19 @@ export const addCashMovement = async (req: Request, res: Response) => {
     return SuccessResponse(res, { message: "Cash movement saved", data }, 201);
 };
 
-// GET /sessions/:id/summary (X report)
-export const getSessionSummary = async (req: Request, res: Response) => {
+/** Tables this session opened that are not paid yet. */
+const openTables = async (conn: DbTx | typeof db, sessionId: string) => conn.select({
+    id: orders.id, dailyOrderNumber: orders.dailyOrderNumber, tableNumber: hallTables.tblNumber, totalAmount: orders.totalAmount,
+}).from(orders).leftJoin(hallTables, eq(hallTables.id, orders.tableId))
+    .where(and(eq(orders.posSessionId, sessionId), inArray(orders.posStatus, [...ON_TABLE]))).orderBy(asc(orders.dailyOrderNumber));
+
+/** Sales and cash of one session. X report while it is open, Z report after it closes. */
+const sessionReport = async (cashierManId: string, id: string) => {
     const [found] = await db.select({ session: posSessions, name: cashiers.name, balance: FinancialAccounts.balance })
         .from(posSessions)
         .innerJoin(cashiers, eq(cashiers.id, posSessions.cashierId))
         .innerJoin(FinancialAccounts, eq(FinancialAccounts.id, posSessions.financialAccountId))
-        .where(and(eq(posSessions.id, req.params.id), eq(posSessions.cashierManId, getCashier(res).id))).limit(1);
+        .where(and(eq(posSessions.id, id), eq(posSessions.cashierManId, cashierManId))).limit(1);
     if (!found) throw new NotFound("Session not found");
     const { session } = found;
 
@@ -168,29 +176,33 @@ export const getSessionSummary = async (req: Request, res: Response) => {
     const known = ["sale", "delivery_cash", "refund", "cash_in", "cash_out"];
     const other = movements.reduce((t, m) => (known.includes(m.type) ? t : t + m.cents), 0);
 
-    return SuccessResponse(res, {
-        message: "Session summary fetched successfully",
-        data: {
-            ...presentSession(session, found.name),
-            cash: {
-                cashAccountId: session.financialAccountId,
-                opening: session.openingCash,
-                openingDifference: session.openingDifference,
-                cashSales: fromCents(sum("sale")),
-                deliveryCashCollected: fromCents(sum("delivery_cash")),
-                cashIn: fromCents(sum("cash_in")),
-                cashOut: fromCents(Math.abs(sum("cash_out"))),
-                refunds: fromCents(Math.abs(sum("refund"))),
-                // حركات الأدمن على الدرج أثناء الجلسة: مصروفات وتحويلات وتسويات
-                other: fromCents(other),
-                expected: session.status === "open" ? found.balance ?? "0.00" : session.expectedCash,
-            },
-            countedCash: session.countedCash,
-            difference: session.difference,
-            closedAt: session.closedAt,
-        },
-    });
+    const cash = {
+        cashAccountId: session.financialAccountId,
+        opening: session.openingCash,
+        openingDifference: session.openingDifference,
+        cashSales: fromCents(sum("sale")),
+        deliveryCashCollected: fromCents(sum("delivery_cash")),
+        cashIn: fromCents(sum("cash_in")),
+        cashOut: fromCents(Math.abs(sum("cash_out"))),
+        refunds: fromCents(Math.abs(sum("refund"))),
+        // حركات الأدمن على الدرج أثناء الجلسة: مصروفات وتحويلات وتسويات
+        other: fromCents(other),
+        expected: session.status === "open" ? found.balance ?? "0.00" : session.expectedCash,
+    };
+    const [{ sessions: [row], totals }, openOrders] = await Promise.all([
+        buildPosReport(eq(posSessions.id, session.id)), openTables(db, session.id),
+    ]);
+    return {
+        ...presentSession(session, found.name), cash, ...totals, openOrders,
+        countedCash: session.countedCash, difference: session.difference, closedAt: session.closedAt,
+        printJobs: [await buildSessionSlip(session.restaurantId, row, totals, cash)],
+    };
 };
+
+// GET /sessions/:id/summary (X report)
+export const getSessionSummary = async (req: Request, res: Response) => SuccessResponse(res, {
+    message: "Session summary fetched successfully", data: await sessionReport(getCashier(res).id, req.params.id),
+});
 
 // POST /sessions/:id/close  { countedCash, note? }
 export const closeSession = async (req: Request, res: Response) => {
@@ -198,8 +210,12 @@ export const closeSession = async (req: Request, res: Response) => {
     const counted = toCents(req.body.countedCash, "countedCash");
     if (counted < 0) throw new BadRequest("countedCash can't be negative");
 
-    const data = await db.transaction(async (tx) => {
+    const closed = await runPosTx(async (tx) => {
         const session = await lockOwnSession(tx, cashier.id, req.params.id);
+        const openOrders = await openTables(tx, session.id);
+        if (openOrders.length && !req.body.leaveOpenOrders) {
+            throw new ConflictError(`${openOrders.length} tables of this session are still open`, { reason: "OPEN_ORDERS_EXIST", orders: openOrders });
+        }
         const account = (await lockAccounts(tx, session.restaurantId, [session.financialAccountId]))
             .get(session.financialAccountId)!;
         const expected = toCents(account.balance ?? "0", "balance");
@@ -219,7 +235,10 @@ export const closeSession = async (req: Request, res: Response) => {
             difference: fromCents(difference), note: req.body.note || null, closedAt: new Date(),
         };
         await tx.update(posSessions).set({ ...closed, openCashierId: null }).where(eq(posSessions.id, session.id));
-        return { id: session.id, number: sessionNumber(session.number), ...closed };
+        return closed;
     });
-    return SuccessResponse(res, { message: "Session closed", data });
+    return SuccessResponse(res, {
+        message: "Session closed",
+        data: { ...(await sessionReport(cashier.id, req.params.id)), expectedCash: closed.expectedCash, note: closed.note },
+    });
 };

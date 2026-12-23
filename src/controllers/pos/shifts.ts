@@ -10,6 +10,7 @@ import { getShiftWindow, timeToMinutes } from "../../helpers/shiftTime.helper";
 import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
 import { openFirstSession } from "./sessions";
 import { getCashier } from "../../middlewares/cashierAuth";
+import { buildShiftReport } from "../../helpers/posReport.helper";
 import type { DbTx } from "../../helpers/financialLedger.helper";
 
 // وردية الكاشير على الـ POS. إدارة الورديات نفسها في controllers/admin/shifts.ts
@@ -100,14 +101,21 @@ export const closeOpenShift = async (tx: DbTx, cashierManId: string) => {
 
     return {
         ...presentShift({ ...open, status: "closed", endedAt }, endedAt),
+        branchId: open.branchId,
         sessionsCount: Number(totals.n),
         cashDifference: fromCents(toCents(totals.difference, "difference")),
     };
 };
 
+/** The closed shift with what was sold in it, and its slip. */
+export const withShiftReport = async (cashier: { restaurantId: string }, shift: NonNullable<Awaited<ReturnType<typeof closeOpenShift>>>) => ({
+    ...shift, ...(await buildShiftReport(cashier.restaurantId, shift.branchId, shift.cashierShiftId)),
+});
+
 // POST /shifts/close — يقفل الوردية ويفضل مسجل دخول ليبدأ وردية أخرى
 export const closeShift = async (_req: Request, res: Response) => {
-    const data = await db.transaction((tx) => closeOpenShift(tx, getCashier(res).id));
-    if (!data) throw shiftNotStarted();
-    return SuccessResponse(res, { message: "Shift closed", data });
+    const cashier = getCashier(res);
+    const closed = await db.transaction((tx) => closeOpenShift(tx, cashier.id));
+    if (!closed) throw shiftNotStarted();
+    return SuccessResponse(res, { message: "Shift closed", data: await withShiftReport(cashier, closed) });
 };

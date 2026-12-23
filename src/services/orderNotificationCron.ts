@@ -1,7 +1,7 @@
 import cron from "node-cron";
 import { db } from "../models/connection";
 import { orders, restaurantSettings, users } from "../models/schema";
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { sendPushNotification } from "../utils/notifications";
 
 export const PENDING_PAYMENT_ALERT_MINUTES = Number(process.env.PENDING_PAYMENT_ALERT_MINUTES ?? 5);
@@ -123,7 +123,10 @@ export function initOrderNotificationCron() {
         })
         .from(orders)
         .leftJoin(restaurantSettings, eq(orders.restaurantId, restaurantSettings.restaurantId))
-        .where(inArray(orders.status, ["pending", "accepted", "preparing", "out_for_delivery"]));
+        .where(and(
+          inArray(orders.status, ["pending", "accepted", "preparing", "out_for_delivery"]),
+          isNull(orders.posStatus) // not a POS order
+        ));
 
       const alertPromises = activeOrders.map(async (order) => {
         if (!order.createdAt) return;

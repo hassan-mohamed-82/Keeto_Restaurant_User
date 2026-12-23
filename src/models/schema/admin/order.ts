@@ -27,14 +27,18 @@ import { groupModules } from "./groupModules";
 // ==========================================
 // 1. جدول الطلبات (Orders Table)
 // ==========================================
+export const POS_ORDER_STATUSES = [
+    "open", "billing", "accepted", "preparing", "ready", "out_for_delivery", "delivered", "completed", "cancelled", "refunded", "merged",
+] as const;
+
 export const orders = mysqlTable("orders", {
     id: char("id", { length: 36 }).primaryKey().default(sql`(UUID())`),
     orderNumber: varchar("order_number", { length: 20 }).notNull().unique(),
     idempotencyKey: varchar("idempotency_key", { length: 100 }).unique(),
 
+    // NULL only for a POS walk-in customer
     userId: char("user_id", { length: 36 })
-        .references(() => users.id)
-        .notNull(),
+        .references(() => users.id),
 
     restaurantId: char("restaurant_id", { length: 36 })
         .references(() => restaurants.id)
@@ -221,12 +225,30 @@ export const orders = mysqlTable("orders", {
     groupModuleId: char("group_module_id", { length: 36 }),
     // true = the platform pays the restaurant later (its due switch when the order was created)
     isPlatformDue: boolean("is_platform_due").notNull().default(false),
+    // POS orders only. `status` above keeps the closest online status, so reports and lists still work
+    posStatus: mysqlEnum("pos_status", POS_ORDER_STATUSES),
+    posPaymentStatus: mysqlEnum("pos_payment_status", ["unpaid", "partial", "paid", "due", "partially_refunded", "refunded"]),
+    // Foreign keys to pos_sessions and cashier_men are in the migration (posSessions.ts would import this file in a circle)
+    posSessionId: char("pos_session_id", { length: 36 }),
+    cashierManId: char("cashier_man_id", { length: 36 }),
+    // Same idempotency key with a different body is refused
+    posRequestHash: char("pos_request_hash", { length: 64 }),
+    // Dine-in only. Foreign keys are in the migration
+    tableId: char("table_id", { length: 36 }),
+    captainId: char("captain_id", { length: 36 }),
+    guests: int("guests"),
+    mergedIntoId: char("merged_into_id", { length: 36 }),
+    // Discounts already counted as used by this order, so a second round doesn't count them again
+    posDiscountIds: json("pos_discount_ids").$type<string[]>(),
 
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
     createdAt: timestamp("created_at").defaultNow(),
 }, (table) => ({
     // يستخدمه الـ Cron للبحث في الأوردرات النشطة حسب وقت دخول الحالة
     statusChangedIdx: index("idx_orders_status_changed").on(table.status, table.statusChangedAt),
+    tableStatusIdx: index("idx_orders_table_status").on(table.tableId, table.posStatus),
+    posSessionIdx: index("idx_orders_pos_session").on(table.posSessionId),
+    branchCreatedIdx: index("idx_orders_branch_created").on(table.branchId, table.createdAt),
     groupModuleIdx: index("idx_orders_group_module").on(table.groupModuleId, table.createdAt),
     groupModuleFk: foreignKey({ name: "fk_orders_group_module", columns: [table.groupModuleId], foreignColumns: [groupModules.id] }),
 }));
@@ -254,6 +276,13 @@ export const orderItems = mysqlTable("order_items", {
     addonsPrice: decimal("addons_price", { precision: 10, scale: 2 }).default("0.00"),
 
     totalPrice: decimal("total_price", { precision: 10, scale: 2 }).notNull(),
+    // POS refunds
+    refundedQuantity: int("refunded_quantity").notNull().default(0),
+    // POS dine-in: NULL until sent to the kitchen
+    round: int("round"),
+    sentAt: timestamp("sent_at"),
+    // Taken off after it was sent. `quantity` is what is left
+    voidedQuantity: int("voided_quantity").notNull().default(0),
 
     variations: json("variations"),
 
