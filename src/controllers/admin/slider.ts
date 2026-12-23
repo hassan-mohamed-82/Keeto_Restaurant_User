@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
-import { sliders, subcategories, food, discounts } from "../../models/schema";
+import { sliders, subcategories, food, discounts, coupons, couponRestaurants } from "../../models/schema";
 import { eq, and } from "drizzle-orm";
 import { activeFoodCondition, activeSubcategoryCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
@@ -9,6 +9,26 @@ import { BadRequest } from "../../Errors/BadRequest";
 import { v4 as uuidv4 } from "uuid";
 import { saveBase64Image, handleImageUpdate } from "../../utils/handleImages";
 import { validateTargetEntity } from "./popup";
+
+// Ensure the promo code exists and belongs to this restaurant (global ones are not allowed)
+const validatePromocode = async (restaurantId: string, promocodeId?: string | null) => {
+    if (!promocodeId) {
+        throw new BadRequest("Promo code ID is required when linkType is 'promocode'");
+    }
+    const [promocode] = await db
+        .select({ id: coupons.id })
+        .from(coupons)
+        .innerJoin(couponRestaurants, eq(coupons.id, couponRestaurants.couponId))
+        .where(
+            and(
+                eq(coupons.id, promocodeId),
+                eq(coupons.isGlobal, false),
+                eq(couponRestaurants.restaurantId, restaurantId)
+            )
+        )
+        .limit(1);
+    if (!promocode) throw new NotFound("Promo code not found");
+};
 
 export const createImage = async (req: Request, res: Response) => {
     const {
@@ -21,6 +41,7 @@ export const createImage = async (req: Request, res: Response) => {
         foodId,
         productId,
         discountId,
+        promocodeId,
         status
     } = req.body;
     const restaurantId = req.user?.restaurantId || req.user?.id;
@@ -35,6 +56,7 @@ export const createImage = async (req: Request, res: Response) => {
     const resolvedLink = link || null;
 
     await validateTargetEntity(restaurantId, linkType, resolvedSubcategoryId, resolvedFoodId, resolvedDiscountId);
+    if (linkType === "promocode") await validatePromocode(restaurantId, promocodeId);
 
     const result = await saveBase64Image(img, req, "images");
     if (!result) {
@@ -54,6 +76,7 @@ export const createImage = async (req: Request, res: Response) => {
         subcategoryId: linkType === "subcategory" ? resolvedSubcategoryId : null,
         foodId: linkType === "product" ? resolvedFoodId : null,
         discountId: linkType === "discount" ? resolvedDiscountId : null,
+        promocodeId: linkType === "promocode" ? promocodeId : null,
         status: resolvedStatus,
     });
 
@@ -69,6 +92,7 @@ export const createImage = async (req: Request, res: Response) => {
             foodId: linkType === "product" ? resolvedFoodId : null,
             productId: linkType === "product" ? resolvedFoodId : null,
             discountId: linkType === "discount" ? resolvedDiscountId : null,
+            promocodeId: linkType === "promocode" ? promocodeId : null,
             status: resolvedStatus,
         }
     }, 201);
@@ -105,6 +129,11 @@ export const getAllImages = async (req: Request, res: Response) => {
             discountName: discounts.name,
             discountNameAr: discounts.nameAr,
             discountNameFr: discounts.nameFr,
+            promocodeId: sliders.promocodeId,
+            promocode: coupons.code,
+            promocodeName: coupons.name,
+            promocodeNameAr: coupons.nameAr,
+            promocodeNameFr: coupons.nameFr,
             createdAt: sliders.createdAt,
             updatedAt: sliders.updatedAt,
         })
@@ -112,6 +141,7 @@ export const getAllImages = async (req: Request, res: Response) => {
         .leftJoin(subcategories, and(eq(sliders.subcategoryId, subcategories.id), activeSubcategoryCondition))
         .leftJoin(food, and(eq(sliders.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(sliders.discountId, discounts.id))
+        .leftJoin(coupons, eq(sliders.promocodeId, coupons.id))
         .where(eq(sliders.restaurantid, restaurantId));
 
     return SuccessResponse(res, {
@@ -151,6 +181,11 @@ export const getImageById = async (req: Request, res: Response) => {
             discountName: discounts.name,
             discountNameAr: discounts.nameAr,
             discountNameFr: discounts.nameFr,
+            promocodeId: sliders.promocodeId,
+            promocode: coupons.code,
+            promocodeName: coupons.name,
+            promocodeNameAr: coupons.nameAr,
+            promocodeNameFr: coupons.nameFr,
             createdAt: sliders.createdAt,
             updatedAt: sliders.updatedAt,
         })
@@ -158,6 +193,7 @@ export const getImageById = async (req: Request, res: Response) => {
         .leftJoin(subcategories, and(eq(sliders.subcategoryId, subcategories.id), activeSubcategoryCondition))
         .leftJoin(food, and(eq(sliders.foodId, food.id), activeFoodCondition))
         .leftJoin(discounts, eq(sliders.discountId, discounts.id))
+        .leftJoin(coupons, eq(sliders.promocodeId, coupons.id))
         .where(and(eq(sliders.id, id), eq(sliders.restaurantid, restaurantId)))
         .limit(1);
 
@@ -202,6 +238,7 @@ export const updateImage = async (req: Request, res: Response) => {
         foodId,
         productId,
         discountId,
+        promocodeId,
         status
     } = req.body;
     const restaurantId = req.user?.restaurantId || req.user?.id;
@@ -221,6 +258,7 @@ export const updateImage = async (req: Request, res: Response) => {
     const resolvedFoodId = foodId !== undefined ? foodId : (productId !== undefined ? productId : existing.foodId);
     const resolvedSubcategoryId = subcategoryId !== undefined ? subcategoryId : (categoryId !== undefined ? categoryId : existing.subcategoryId);
     const resolvedDiscountId = discountId !== undefined ? discountId : existing.discountId;
+    const resolvedPromocodeId = promocodeId !== undefined ? promocodeId : existing.promocodeId;
 
     await validateTargetEntity(
         restaurantId,
@@ -229,6 +267,10 @@ export const updateImage = async (req: Request, res: Response) => {
         effectiveLinkType === "product" ? resolvedFoodId : null,
         effectiveLinkType === "discount" ? resolvedDiscountId : null
     );
+    // Only when the target is being set, so a slider whose promo code was deleted can still be edited
+    if (effectiveLinkType === "promocode" && (linkType !== undefined || promocodeId !== undefined)) {
+        await validatePromocode(restaurantId, resolvedPromocodeId);
+    }
 
     const updateData: any = { updatedAt: new Date() };
 
@@ -247,6 +289,7 @@ export const updateImage = async (req: Request, res: Response) => {
 
     if (linkType !== undefined) {
         updateData.linkType = linkType;
+        updateData.promocodeId = linkType === "promocode" ? resolvedPromocodeId : null;
         if (linkType === "link") {
             updateData.link = link !== undefined ? link : existing.link;
             updateData.subcategoryId = null;
@@ -267,12 +310,18 @@ export const updateImage = async (req: Request, res: Response) => {
             updateData.link = null;
             updateData.subcategoryId = null;
             updateData.foodId = null;
+        } else if (linkType === "promocode") {
+            updateData.link = null;
+            updateData.subcategoryId = null;
+            updateData.foodId = null;
+            updateData.discountId = null;
         }
     } else {
         if (link !== undefined) updateData.link = link;
         if (subcategoryId !== undefined || categoryId !== undefined) updateData.subcategoryId = resolvedSubcategoryId;
         if (foodId !== undefined || productId !== undefined) updateData.foodId = resolvedFoodId;
         if (discountId !== undefined) updateData.discountId = discountId;
+        if (promocodeId !== undefined && effectiveLinkType === "promocode") updateData.promocodeId = promocodeId;
     }
 
     await db.update(sliders).set(updateData).where(eq(sliders.id, id));

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LINK_TYPES } from "../../types/constant";
+import { SLIDER_LINK_TYPES } from "../../types/constant";
 
 const normalizeSliderPayload = (obj: any) => {
     if (obj && typeof obj === "object") {
@@ -34,6 +34,10 @@ const normalizeSliderPayload = (obj: any) => {
         }
         if (obj.discount_id !== undefined && obj.discountId === undefined) {
             obj.discountId = obj.discount_id;
+        }
+        if (obj.promocodeId === undefined) {
+            const promocodeId = obj.promocode_id ?? obj.promoCodeId ?? obj.couponId ?? obj.coupon_id;
+            if (promocodeId !== undefined) obj.promocodeId = promocodeId;
         }
         if (obj.url !== undefined && obj.link === undefined) {
             obj.link = obj.url;
@@ -73,12 +77,13 @@ export const createSliderSchema = z.preprocess(
             const num = Number(val);
             return isNaN(num) ? val : num;
         }, z.number().int().optional().default(0)),
-        linkType: z.enum(LINK_TYPES).optional().default("link"),
+        linkType: z.enum(SLIDER_LINK_TYPES).optional().default("link"),
         link: z.string().max(500).optional().nullable(),
         subcategoryId: z.string().min(1).optional().nullable(),
         foodId: z.string().min(1).optional().nullable(),
         productId: z.string().min(1).optional().nullable(),
         discountId: z.string().min(1).optional().nullable(),
+        promocodeId: z.string().min(1).optional().nullable(),
         status: statusSchema,
     }).superRefine((data, ctx) => {
         if (data.linkType === "subcategory") {
@@ -106,6 +111,14 @@ export const createSliderSchema = z.preprocess(
                     path: ["discountId"],
                 });
             }
+        } else if (data.linkType === "promocode") {
+            if (!data.promocodeId || data.promocodeId.trim() === "") {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    message: "Promo code ID is required when linkType is 'promocode'",
+                    path: ["promocodeId"],
+                });
+            }
         }
     })
 );
@@ -119,12 +132,13 @@ export const updateSliderSchema = z.preprocess(
             const num = Number(val);
             return isNaN(num) ? val : num;
         }, z.number().int().optional()),
-        linkType: z.enum(LINK_TYPES).optional(),
+        linkType: z.enum(SLIDER_LINK_TYPES).optional(),
         link: z.string().max(500).optional().nullable(),
         subcategoryId: z.string().optional().nullable(),
         foodId: z.string().optional().nullable(),
         productId: z.string().optional().nullable(),
         discountId: z.string().optional().nullable(),
+        promocodeId: z.string().optional().nullable(),
         status: statusSchema,
     }).superRefine((data, ctx) => {
         if (data.linkType === "subcategory") {
@@ -150,6 +164,14 @@ export const updateSliderSchema = z.preprocess(
                     code: z.ZodIssueCode.custom,
                     message: "Discount ID cannot be empty when linkType is 'discount'",
                     path: ["discountId"],
+                });
+            }
+        } else if (data.linkType === "promocode") {
+            if (data.promocodeId !== undefined && (!data.promocodeId || data.promocodeId.trim() === "")) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    message: "Promo code ID cannot be empty when linkType is 'promocode'",
+                    path: ["promocodeId"],
                 });
             }
         }

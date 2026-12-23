@@ -1,13 +1,13 @@
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
-import { popup, subcategories, food, discounts, discountRestaurants } from "../../models/schema";
-import { eq, and, or, sql } from "drizzle-orm";
+import { popup, subcategories, food, discounts, discountRestaurants, coupons, couponRestaurants } from "../../models/schema";
+import { eq, and, or, sql, isNull, gte, gt } from "drizzle-orm";
 import { activeFoodCondition, activeSubcategoryCondition } from "../../helpers/foodConditions";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
 import { v4 as uuidv4 } from "uuid";
-import { LINK_TYPES } from "../../types/constant";
+import { LINK_TYPES, SLIDER_LINK_TYPES } from "../../types/constant";
 
 // Helper to validate target entity
 export const validateTargetEntity = async (
@@ -42,13 +42,13 @@ export const validateTargetEntity = async (
 };
 
 // ==========================================
-// 0. Get Link Target Options (Constant types + subcategories + products + discounts)
+// 0. Get Link Target Options (Constant types + subcategories + products + discounts + promo codes)
 // ==========================================
 export const getLinkTargetOptions = async (req: Request, res: Response) => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
     if (!restaurantId) throw new BadRequest("Unauthorized");
 
-    const [subcategoriesList, productsList, discountsList] = await Promise.all([
+    const [subcategoriesList, productsList, discountsList, promocodesList] = await Promise.all([
         db
             .select({
                 id: subcategories.id,
@@ -110,6 +110,37 @@ export const getLinkTargetOptions = async (req: Request, res: Response) => {
                         eq(discountRestaurants.restaurantId, restaurantId)
                     )
                 )
+            ),
+        // Active promo codes of this restaurant only (no global ones): enabled, not expired and not fully used
+        db
+            .selectDistinct({
+                id: coupons.id,
+                code: coupons.code,
+                name: coupons.name,
+                nameAr: coupons.nameAr,
+                nameFr: coupons.nameFr,
+                discountType: coupons.discountType,
+                discountValue: coupons.discountValue,
+                maxDiscount: coupons.maxDiscount,
+                minOrderAmount: coupons.minOrderAmount,
+                startDate: coupons.startDate,
+                endDate: coupons.endDate,
+            })
+            .from(coupons)
+            .innerJoin(couponRestaurants, eq(coupons.id, couponRestaurants.couponId))
+            .where(
+                and(
+                    eq(coupons.isActive, true),
+                    or(isNull(coupons.endDate), gte(coupons.endDate, new Date())),
+                    // usage_limit NULL or 0 means no limit
+                    or(
+                        isNull(coupons.usageLimit),
+                        eq(coupons.usageLimit, 0),
+                        gt(coupons.usageLimit, sql`COALESCE(${coupons.usedCount}, 0)`)
+                    ),
+                    eq(coupons.isGlobal, false),
+                    eq(couponRestaurants.restaurantId, restaurantId)
+                )
             )
     ]);
 
@@ -117,9 +148,11 @@ export const getLinkTargetOptions = async (req: Request, res: Response) => {
         message: "Link target options fetched successfully",
         data: {
             types: LINK_TYPES,
+            sliderTypes: SLIDER_LINK_TYPES,
             subcategories: subcategoriesList,
             products: productsList,
             discounts: discountsList,
+            promocodes: promocodesList,
         }
     });
 };

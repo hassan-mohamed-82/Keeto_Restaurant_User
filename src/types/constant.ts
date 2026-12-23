@@ -75,3 +75,7 @@ export const BASE64_IMAGE_REGEX = /^data:image\/(jpeg|jpg|png|gif|webp);base64,/
 export const LINK_TYPES = ["link", "subcategory", "product", "discount"] as const;
 export type LinkType = (typeof LINK_TYPES)[number];
 
+// Sliders support every shared link type plus promo codes (popups and images don't)
+export const SLIDER_LINK_TYPES = [...LINK_TYPES, "promocode"] as const;
+export type SliderLinkType = (typeof SLIDER_LINK_TYPES)[number];
+
