@@ -46,7 +46,7 @@ Admin setup → Login → Bootstrap + menu → Start shift (opens the session)
 |---|---|---|
 | 1 | `POST /auth/login` | Cashier sends `identifier` (phone, userName or email) and password. This does not start the shift |
 | 2 | `GET /bootstrap` | Loads order types, platforms, shifts, cash desks, payment accounts, printers |
-| 3 | `GET /menu` | Loads products with POS prices |
+| 3 | `GET /menu` | Loads products with POS prices. Load it again when the socket sends `menu.updated`, and when the socket reconnects |
 | 4 | `POST /shifts/start` | Cashier chooses the cash desk and enters the opening cash. **The server picks the shift by the time now**, and opens the session too. A shift can start early, by its `maxStartTime` minutes (30, 60…). If two shifts fit, the one that starts later is used |
 | 5 | `GET /sessions/current` | Lists my open sessions |
 | 6 | `POST /sessions/open` | Only to work on another POS too, or to open again after closing a session |

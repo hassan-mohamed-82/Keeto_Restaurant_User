@@ -357,6 +357,8 @@ export const initSocket = (httpServer: HttpServer): Server => {
         if (user.type === "cashier") {
             socket.join(`cashier:${user.id}`);
             if (user.branchId) socket.join(`pos_branch:${user.branchId}`);
+            if (user.restaurantId) socket.join(`pos_restaurant:${user.restaurantId}`);
+            socket.join("pos_all"); // the SuperAdmin project sends to it: keep the name the same
         }
 
         // Shipping company room: ONLY shipping_company users join (Phase 7.2)
@@ -439,6 +441,13 @@ export const notifyCashier = (cashierManId: string, event: string, data: any) =>
 export const notifyPosBranch = (branchId: string, event: string, data: any) => {
     if (io) {
         io.to(`pos_branch:${branchId}`).emit(event, data);
+    }
+};
+
+/** Every POS terminal of the restaurant. null = of all restaurants. */
+export const notifyPosRestaurant = (restaurantId: string | null, event: string, data: any) => {
+    if (io) {
+        io.to(restaurantId ? `pos_restaurant:${restaurantId}` : "pos_all").emit(event, data);
     }
 };
 

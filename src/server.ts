@@ -19,6 +19,7 @@ import { initNotificationCleanupCron } from "./services/initNotificationCleanupC
 import { initAutoDeliverCron } from "./services/autoDeliverCron";
 import { initWeightRequestCron } from "./services/weightRequestCron";
 import { initShiftEndCron } from "./services/shiftEndCron";
+import { initPosMenuCron } from "./services/posMenuCron";
 import { initSocket } from "./services/socket/socketService";
 // import { initAbandonedCartCron } from "./services/abandonedCartCron";
 
@@ -32,6 +33,7 @@ initOrderDelayAlertCron();
 initNotificationCleanupCron();
 initAutoDeliverCron();
 initShiftEndCron();
+initPosMenuCron();
 // initWeightRequestCron();
 // initAbandonedCartCron();
 

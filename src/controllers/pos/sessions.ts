@@ -14,6 +14,8 @@ import { buildPosReport, buildSessionSlip } from "../../helpers/posReport.helper
 import { ON_TABLE } from "../../helpers/posDineIn.helper";
 import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
+import { notifyPosBranch } from "../../services/socket/socketService";
+import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
 
 const lockOwnSession = async (tx: DbTx, cashierManId: string, id: string) => {
     const [session] = await tx.select().from(posSessions)
@@ -236,7 +238,11 @@ export const closeSession = async (req: Request, res: Response) => {
             difference: fromCents(difference), note: req.body.note || null, closedAt: new Date(),
         };
         await tx.update(posSessions).set({ ...closed, openCashierId: null }).where(eq(posSessions.id, session.id));
-        return closed;
+        return { ...closed, branchId: session.branchId, cashPointId: session.cashierId };
+    });
+    // الـ POS بقى فاضي: كل أجهزة الفرع تعرف
+    notifyPosBranch(closed.branchId, SOCKET_EVENTS.POS_SESSION_CLOSED, {
+        sessionId: req.params.id, cashPointId: closed.cashPointId, cashierManId: cashier.id,
     });
     return SuccessResponse(res, {
         message: "Session closed",

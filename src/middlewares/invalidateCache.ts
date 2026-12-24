@@ -1,9 +1,17 @@
 import { Request, Response, NextFunction } from "express";
 import redis from "../config/redis";
-import { refreshPosMenu } from "../helpers/posMenuCache.helper";
+import { announcePosMenu, refreshPosMenu } from "../helpers/posMenuCache.helper";
 
 /** Changing an order never changes the menu, and it happens all day. */
 const ORDER_ROUTES = /^\/api\/restaurant\/order(\/|\?|$)/;
+
+/** Edits that change nothing on the POS screens: no menu.updated for them. */
+const NOT_ON_POS = new RegExp("^/api/restaurant/(" + [
+    "order-delay-alerts", "restaurantadmin", "roles", "image", "wallets", "ratings", "slider", "restQR", "coupons", "policy",
+    "popups", "report", "notifications", "pushed-notifications", "socialmedia", "profile", "restaurant-users", "expenses",
+    "expense-categories", "points-products", "points-orders", "weight-requests", "delivery-men", "payment-transactions",
+    "videos", "app-downloads", "suppliers", "stores", "store-men", "cashier-men", "hall-tables",
+].join("|") + ")(/|\\?|$)");
 
 export const invalidateCache = (req: Request, res: Response, next: NextFunction) => {
     // Only intercept modifying requests
@@ -16,7 +24,10 @@ export const invalidateCache = (req: Request, res: Response, next: NextFunction)
             // Only invalidate if the request was successful
             if (res.statusCode >= 200 && res.statusCode < 300) {
                 const restaurantId = req.user?.restaurantId || req.user?.id;
-                if (restaurantId && !ORDER_ROUTES.test(req.originalUrl)) await refreshPosMenu(restaurantId);
+                if (restaurantId && !ORDER_ROUTES.test(req.originalUrl)) {
+                    await refreshPosMenu(restaurantId);
+                    if (!NOT_ON_POS.test(req.originalUrl)) announcePosMenu(restaurantId);
+                }
                 try {
                     // Invalidate home screen
                     await redis.del('home_screen_data');

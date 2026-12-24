@@ -2963,7 +2963,7 @@ Response:
 
 #### GET `/menu`
 
-**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. finalPrice is price after the running offer or product discount. offer is null when no offer runs now. image is the full link of the picture. version is a fingerprint of this answer: it changes only when something in the menu changes (price, name, image, availability). Save it with the menu for the same orderType, groupModuleId and lang; if a reload returns the same version, there is no need to redraw or save the menu again. For products sold by weight, send weight in weightUnit. The server keeps the menu in Redis and builds it again after any change from the admin panel or the SuperAdmin, and when an offer starts or ends. The cart always takes its prices from the database. The menu.updated event is not built yet, so reload the menu at shift start and on a refresh button.
+**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. finalPrice is price after the running offer or product discount. offer is null when no offer runs now. image is the full link of the picture. version is a fingerprint of this answer: it changes only when something in the menu changes (price, name, image, availability). Save it with the menu for the same orderType, groupModuleId and lang; if a reload returns the same version, there is no need to redraw or save the menu again. For products sold by weight, send weight in weightUnit. The server keeps the menu in Redis and builds it again after any change from the admin panel or the SuperAdmin, and when an offer starts or ends. The cart always takes its prices from the database. The socket event menu.updated tells the app when to load it again; also load it at login and whenever the socket reconnects, because a notice sent while the app was offline is not repeated.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -4668,8 +4668,8 @@ Each terminal joins the room of its branch after login.
 | `order.assigned` | `{ id, deliveryManId }` | Built. Driver chosen or changed (the driver also gets a push notification) |
 | `table.updated` | `{ tableId, state, orderId }` | Built. Table opened, moved, merged, billed or freed |
 | `kitchen.round` | `{ orderId, round, printerIds }` | Built. Items sent, so a kitchen display can show them |
-| `menu.updated` | `{ version }` | Not built yet. Price, availability, module or platform changed; call /menu or /bootstrap again |
-| `session.closed` | `{ sessionId }` | Not built yet. Refresh the open sessions on that cashier's terminals |
+| `menu.updated` | `{ changedAt }` | Built. Something in the menu or the POS setup may have changed: an admin or SuperAdmin edit, or an offer or discount that started or ended. Sent to every terminal of the restaurant (of all restaurants for a SuperAdmin edit or a discount), up to 2 seconds after the change; many edits in a row send one. Call /menu and /bootstrap again, and compare version to skip redrawing the menu |
+| `session.closed` | `{ sessionId, cashPointId, cashierManId }` | Built. A session was closed. Sent to every terminal of the branch: that POS is free now, and the cashier's other terminals drop the session |
 
 ## PART 5: DECISIONS AND PENDING ITEMS
 

@@ -98,6 +98,10 @@ export const getPosDiscounts = async (restaurantId: string) => {
     return all.filter((d) => !hidden.has(d.discount.id));
 };
 
+/** A Date whose local hours and day are Cairo's, for isOfferActiveNow. */
+export const cairoClock = (date: Date = new Date()) =>
+    new Date(dayjs(date).tz("Africa/Cairo").format("YYYY-MM-DDTHH:mm:ss"));
+
 /** One query per table, whatever the number of foods. The menu and the cart both price from here. */
 export const loadPosCatalog = async (params: {
     restaurantId: string;
@@ -171,7 +175,7 @@ export const loadPosCatalog = async (params: {
     const notesByGroup = group(noteRows, (n) => n.group_note_id);
 
     // العروض تُحسب بتوقيت القاهرة مهما كان توقيت السيرفر
-    const cairoNow = new Date(dayjs().tz("Africa/Cairo").format("YYYY-MM-DDTHH:mm:ss"));
+    const cairoNow = cairoClock();
     const foods = new Map<string, PosFood>();
     for (const { food: f } of list) {
         const branchRow = stockByFood.get(f.id);

@@ -29,6 +29,9 @@ export const SOCKET_EVENTS = {
     POS_ORDER_UPDATED: "order.updated",
     POS_TABLE_UPDATED: "table.updated",
     POS_KITCHEN_ROUND: "kitchen.round",
+    POS_SESSION_CLOSED: "session.closed",
+    // The menu or the POS setup may have changed: load it again
+    POS_MENU_UPDATED: "menu.updated",
 
     // System notifications
     NOTIFICATION: "notification",

@@ -6,6 +6,8 @@ import redis from "../config/redis";
 import { db } from "../models/connection";
 import { discounts } from "../models/schema";
 import type { PosFood } from "./posCatalog.helper";
+import { notifyPosRestaurant } from "../services/socket/socketService";
+import { SOCKET_EVENTS } from "../services/socket/socketEvents";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -45,8 +47,23 @@ const tryRedis = async <T>(work: () => Promise<T>): Promise<T | null> => {
     }
 };
 
-/** Call after anything in the menu of a restaurant changed. */
-export const refreshPosMenu = (restaurantId: string) => tryRedis(() => redis.incr(generationKey(restaurantId)));
+/** Call after anything in the menu of a restaurant changed. null = all restaurants. */
+export const refreshPosMenu = (restaurantId: string | null) =>
+    tryRedis(() => redis.incr(restaurantId ? generationKey(restaurantId) : GENERATION_ALL));
+
+/** Many edits in a row (an import, a price list) send one notice, not one each. */
+const NOTICE_DELAY_MS = 2000;
+const pendingNotices = new Set<string | null>();
+
+/** Tells the open POS screens to load the menu again. Call after refreshPosMenu. */
+export const announcePosMenu = (restaurantId: string | null) => {
+    if (pendingNotices.has(restaurantId)) return;
+    pendingNotices.add(restaurantId);
+    setTimeout(() => {
+        pendingNotices.delete(restaurantId);
+        notifyPosRestaurant(restaurantId, SOCKET_EVENTS.POS_MENU_UPDATED, { changedAt: new Date() });
+    }, NOTICE_DELAY_MS);
+};
 
 /** Seconds until an offer or a discount starts or ends, at most MAX_SECONDS. */
 export const secondsToNextPriceChange = async (foods: Iterable<PosFood>, now: Date = new Date()): Promise<number> => {
