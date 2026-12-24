@@ -3,7 +3,7 @@ import { and, asc, count, desc, eq, gt, isNotNull, isNull, like, or, sql } from 
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
 import {
-    addresses, branches, cashierMen, coupons, couponUsages, orders, posCartItems, posCarts, restaurantSettings, users,
+    addresses, branches, cashierMen, coupons, couponUsages, orders, posOrderDetails, posCartItems, posCarts, restaurantSettings, users,
     type PosCart, type PosCartItem,
 } from "../../models/schema";
 import { AppError, BadRequest, ConflictError, NotFound } from "../../Errors";
@@ -25,6 +25,7 @@ import {
 import { runOpeningTx, runPosTx } from "../../helpers/posSession.helper";
 import { notifyPosBranch } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
+import { insertPosOrder, posDetailsJoin, posOrderColumns } from "../../helpers/posOrderDetails.helper";
 
 const HOLD_HOURS = 12;
 
@@ -384,7 +385,7 @@ const checkoutAnswer = async (order: OrderRow, cartId: string, lang: Language) =
 };
 
 const findByKey = async (conn: DbTx | typeof db, key: string, hash: string) => {
-    const [order] = await conn.select().from(orders).where(eq(orders.idempotencyKey, key)).limit(1);
+    const [order] = await conn.select(posOrderColumns).from(orders).leftJoin(posOrderDetails, posDetailsJoin).where(eq(orders.idempotencyKey, key)).limit(1);
     if (order && order.posRequestHash !== hash) throw keyConflict();
     return order;
 };
@@ -463,10 +464,10 @@ export const checkoutCart = async (req: Request, res: Response) => {
         const now = new Date();
         const daily = await getNextDailyOrderNumber(tx, cart.restaurantId, settings, now, "pos");
         const percentage = priced.coupon?.discountType === "percentage";
-        await tx.insert(orders).values({
+        await insertPosOrder(tx, {
             id: orderId,
             orderNumber: `POS-${orderId.replace(/-/g, "").slice(0, 12).toUpperCase()}`,
-            idempotencyKey: key, posRequestHash: hash,
+            idempotencyKey: key,
             userId: customer?.id ?? null, restaurantId: cart.restaurantId, branchId: cart.branchId, orderSource: "pos", orderType: cart.orderType,
             subtotal: fromCents(priced.subtotal),
             discountAmount: fromCents(priced.discount),
@@ -488,13 +489,13 @@ export const checkoutCart = async (req: Request, res: Response) => {
             paymentMethod: onDelivery ? "cash" : null,
             taxAmount: fromCents(priced.tax), includedTaxAmount: fromCents(priced.includedTax), taxDetails: priced.taxLines,
             totalAmount: fromCents(priced.total),
-            status: "accepted", posStatus: "accepted", statusChangedAt: now,
-            posPaymentStatus: isDue ? "due" : onDelivery ? "unpaid" : "paid", paymentStatus: isDue || onDelivery ? null : "paid",
-            posSessionId: session.id, cashierManId: cashier.id,
-            groupModuleId: platform?.id ?? null, isPlatformDue: isDue,
+            status: "accepted", statusChangedAt: now, paymentStatus: isDue || onDelivery ? null : "paid",
             dailyOrderNumber: daily, durationOrderPreparing: (isDelivery ? settings?.maxDeliveryTime : settings?.maxTakeAwayTime) ?? 25,
             branchSnapshot: branchSnapshotOf(branch),
             createdAt: now,
+        }, {
+            posStatus: "accepted", posPaymentStatus: isDue ? "due" : onDelivery ? "unpaid" : "paid",
+            posSessionId: session.id, cashierManId: cashier.id, groupModuleId: platform?.id ?? null, isPlatformDue: isDue, posRequestHash: hash,
         });
         if (priced.coupon && customer) {
             await tx.insert(couponUsages).values({
@@ -505,7 +506,7 @@ export const checkoutCart = async (req: Request, res: Response) => {
         await insertOrderItems(tx, orderId, priced.lines);
         await savePayments(tx, { session, orderId, cashierManId: cashier.id, payments });
         await tx.update(posCarts).set({ status: "converted", orderId, version: locked.version + 1 }).where(eq(posCarts.id, cart.id));
-        const [order] = await tx.select().from(orders).where(eq(orders.id, orderId));
+        const [order] = await tx.select(posOrderColumns).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(eq(orders.id, orderId));
         return { order, created: true };
     }).catch((err: any) => {
         // نفس المفتاح من جلستين في نفس اللحظة

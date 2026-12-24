@@ -1988,7 +1988,7 @@ Each terminal joins the room of its branch after login.
 16. POS orders have their own daily number (1, 2, 3…), separate from online orders.
 17. A walk-in order has no customer: `orders.user_id` can be empty.
 18. A coupon limited per customer needs a customer on the cart. It is refused for a walk-in.
-19. Online and POS orders stay in one `orders` table.
+19. Online and POS orders stay in one `orders` table. What only a POS order has is in `pos_order_details`, one row per POS order.
 20. A delivery is paid in full at checkout or in full on delivery, never partly.
 21. Cash still with drivers doesn't block closing a session. Any later session of the branch can collect it.
 22. A partial refund doesn't return the delivery fee. Refunding everything does.

@@ -2,13 +2,14 @@ import { Request, Response } from "express";
 import { and, count, desc, eq, gte, isNull, like, lte, ne, notInArray, or, sql, SQL } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
-import { groupModulePayments, groupModules, orders, type GroupModule } from "../../models/schema";
+import { groupModulePayments, groupModules, orders, posOrderDetails, type GroupModule } from "../../models/schema";
 import { BadRequest, ConflictError, ForbiddenError, NotFound, UnauthorizedError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { parseFilterDate } from "../../utils/filterDate";
 import { deleteImage, validateAndSaveLogo } from "../../utils/handleImages";
 import { DbTx, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
 import { fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
+import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
 
 type Db = DbTx | typeof db;
 
@@ -63,15 +64,15 @@ const saveIcon = async (req: Request, icon: string | null | undefined) =>
 /** Orders the platform owes for. Cancelled and refunded orders are not owed. */
 const dueOrders = (restaurantId: string, groupId: string) => and(
     eq(orders.restaurantId, restaurantId),
-    eq(orders.groupModuleId, groupId),
-    eq(orders.isPlatformDue, true),
+    eq(posOrderDetails.groupModuleId, groupId),
+    eq(posOrderDetails.isPlatformDue, true),
     or(isNull(orders.status), notInArray(orders.status, ["cancelled", "refund", "failed"])),
 )!;
 
 const dueTotals = async (conn: Db, restaurantId: string, groupId: string) => {
     const [o] = await conn.select({
         n: count(), total: sql<string>`COALESCE(SUM(${orders.totalAmount}), 0)`,
-    }).from(orders).where(dueOrders(restaurantId, groupId));
+    }).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(dueOrders(restaurantId, groupId));
     const [p] = await conn.select({
         total: sql<string>`COALESCE(SUM(${groupModulePayments.amount}), 0)`,
     }).from(groupModulePayments).where(eq(groupModulePayments.groupModuleId, groupId));
@@ -181,7 +182,7 @@ export const deleteGroupModule = async (req: Request, res: Response) => {
 
     const group = await db.transaction(async (tx) => {
         const locked = await lockGroup(tx, restaurantId, id);
-        const [order] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.groupModuleId, id)).limit(1);
+        const [order] = await tx.select({ id: posOrderDetails.orderId }).from(posOrderDetails).where(eq(posOrderDetails.groupModuleId, id)).limit(1);
         const [payment] = await tx.select({ id: groupModulePayments.id }).from(groupModulePayments)
             .where(eq(groupModulePayments.groupModuleId, id)).limit(1);
         if (order || payment) {
@@ -219,11 +220,11 @@ export const getGroupModuleDue = async (req: Request, res: Response) => {
 
     const [totals, [total], rows] = await Promise.all([
         dueTotals(db, restaurantId, group.id),
-        db.select({ n: count() }).from(orders).where(where),
+        db.select({ n: count() }).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(where),
         db.select({
             id: orders.id, orderNumber: orders.orderNumber, branchId: orders.branchId, status: orders.status,
             totalAmount: orders.totalAmount, createdAt: orders.createdAt,
-        }).from(orders).where(where).orderBy(desc(orders.createdAt), orders.id).limit(limit).offset(offset),
+        }).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(where).orderBy(desc(orders.createdAt), orders.id).limit(limit).offset(offset),
     ]);
 
     return SuccessResponse(res, {

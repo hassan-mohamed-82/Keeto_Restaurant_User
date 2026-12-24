@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { db } from "../../models/connection";
-import { deliveryMen, orders, users, paymentMethods } from "../../models/schema";
+import { deliveryMen, orders, posOrderDetails, users, paymentMethods } from "../../models/schema";
 import { eq, and, inArray, sql, gte, lte, desc } from "drizzle-orm";
 import { SuccessResponse } from "../../utils/response";
 import { BadRequest } from "../../Errors/BadRequest";
@@ -10,6 +10,7 @@ import bcrypt from "bcrypt";
 import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
 import { parseFilterDate } from "../../utils/filterDate";
 import { sendPushNotification } from "../../utils/notifications";
+import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
 
 export const createDeliveryMan = async (req: Request, res: Response) => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
@@ -1110,9 +1111,10 @@ export const collectDeliveryCash = async (req: Request, res: Response) => {
             paymentMethodNameAr: paymentMethods.nameAr,
             deliveryManId: orders.deliveryManId,
             isCashCollected: orders.isCashCollected,
-            posStatus: orders.posStatus,
+            posStatus: posOrderDetails.posStatus,
         })
         .from(orders)
+        .leftJoin(posOrderDetails, posDetailsJoin)
         .leftJoin(paymentMethods, eq(orders.paymentMethod, paymentMethods.id))
         .where(
             and(

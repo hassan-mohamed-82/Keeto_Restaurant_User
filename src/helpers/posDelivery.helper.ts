@@ -1,7 +1,7 @@
 import { and, asc, count, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "../models/connection";
 import {
-    addresses, deliveryMen, freeDeliveryOffers, orders, restaurant_users, restaurantZoneDeliveryFees, users, zones,
+    addresses, deliveryMen, freeDeliveryOffers, orders, posOrderDetails, restaurant_users, restaurantZoneDeliveryFees, users, zones,
 } from "../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../Errors";
 import type { DbTx } from "./financialLedger.helper";
@@ -10,6 +10,7 @@ import { priceToCents } from "./posCatalog.helper";
 import type { OrderRow } from "./posOrder.helper";
 import { unprocessable } from "./posPricing.helper";
 import { haversineKm, isPointInPolygon, parseAndNormalizeCoordinates } from "./zone.helper";
+import { posDetailsJoin, posOrderColumns, updatePosOrder } from "./posOrderDetails.helper";
 
 type Db = DbTx | typeof db;
 export type AddressRow = typeof addresses.$inferSelect;
@@ -179,20 +180,21 @@ export const moveDelivery = async (tx: DbTx, order: OrderRow, step: "out_for_del
             shippingStatus: "delivered", pickedUpAt: order.pickedUpAt ?? now, deliveredAt: now, statusChangedAt: now,
         };
     if (step === "delivered" && holdsDriver(order)) await addToDriver(tx, order.deliveryManId, -1);
-    await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+    await updatePosOrder(tx, order.id, changes);
     return changes;
 };
 
 /** Driver app. Returns the order with its changes, for the notification. */
 export const moveByDriver = async (tx: DbTx, orderId: string, deliveryManId: string, step: "out_for_delivery" | "delivered" | "reject") => {
-    const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1).for("update");
+    const [order] = await tx.select(posOrderColumns).from(orders).leftJoin(posOrderDetails, posDetailsJoin)
+        .where(eq(orders.id, orderId)).limit(1).for("update");
     // قد يكون الكاشير نقله لسائق آخر في نفس اللحظة
     if (!order || order.deliveryManId !== deliveryManId) throw new NotFound("Order not found or not assigned to you");
     if (step === "reject") {
         if (!BEFORE_PICKUP.includes(order.posStatus!)) throw new BadRequest("You can't reject an order you already picked up");
         const changes: Partial<OrderRow> = { deliveryManId: null, shippingStatus: "pending_dispatch", shippingAssignedAt: null };
         if (holdsDriver(order)) await addToDriver(tx, deliveryManId, -1);
-        await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, changes);
         return { ...order, ...changes };
     }
     const from = step === "delivered" ? [...BEFORE_PICKUP, "out_for_delivery"] : BEFORE_PICKUP;

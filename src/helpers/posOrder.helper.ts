@@ -5,7 +5,7 @@ import { v4 as uuidv4 } from "uuid";
 import { db } from "../models/connection";
 import {
     branches, captainOrders, cashierFinancialAccounts, cashiers, deliveryMen, discounts, FinancialAccounts, food, halls, hallTables, orderChecks,
-    orderItems, orderPayments, orderRefunds, orders, posSessions, printers, restaurants, users, type CheckItem, type PosSession,
+    orderItems, orderPayments, orderRefunds, orders, posOrderDetails, posSessions, printers, restaurants, users, type CheckItem, type PosSession,
 } from "../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../Errors";
 import type { CashierMan } from "../middlewares/cashierAuth";
@@ -13,13 +13,14 @@ import { lockAccounts, postLedgerEntry, type DbTx } from "./financialLedger.help
 import { getLocalizedName, type Language } from "./localization.helper";
 import { fromCents, toCents, toPositiveCents } from "./money.helper";
 import { priceToCents } from "./posCatalog.helper";
+import { posDetailsJoin, posOrderColumns, type OrderRow } from "./posOrderDetails.helper";
 import { unprocessable, type CartLineInput, type PricedLine } from "./posPricing.helper";
 import { notifyPosBranch } from "../services/socket/socketService";
 import { SOCKET_EVENTS } from "../services/socket/socketEvents";
 import type { CheckoutPayment } from "../validation/pos/carts";
 
 type Db = DbTx | typeof db;
-export type OrderRow = typeof orders.$inferSelect;
+export type { OrderRow };
 
 export const parseJson = <T>(value: unknown, fallback: T): T => {
     if (typeof value !== "string") return (value as T) ?? fallback;
@@ -192,14 +193,16 @@ export const loadOrderParts = async (conn: Db, orderIds: string[]) => {
 export type OrderParts = Awaited<ReturnType<typeof loadOrderParts>>;
 
 export const findBranchOrder = async (branchId: string, id: string): Promise<OrderRow> => {
-    const [order] = await db.select().from(orders).where(and(eq(orders.id, id), eq(orders.branchId, branchId))).limit(1);
+    const [order] = await db.select(posOrderColumns).from(orders).leftJoin(posOrderDetails, posDetailsJoin)
+        .where(and(eq(orders.id, id), eq(orders.branchId, branchId))).limit(1);
     if (!order) throw new NotFound("Order not found");
     return order;
 };
 
 /** POS actions never touch an online order: it has its own payment, wallet and points rules. */
 export const lockPosOrder = async (tx: DbTx, branchId: string, id: string) => {
-    const [order] = await tx.select().from(orders).where(and(eq(orders.id, id), eq(orders.branchId, branchId))).limit(1).for("update");
+    const [order] = await tx.select(posOrderColumns).from(orders).leftJoin(posOrderDetails, posDetailsJoin)
+        .where(and(eq(orders.id, id), eq(orders.branchId, branchId))).limit(1).for("update");
     if (!order) throw new NotFound("Order not found");
     if (!order.posStatus) throw new ConflictError("This is an online order. Change it from the admin panel", { reason: "ONLINE_ORDER" });
     return order;

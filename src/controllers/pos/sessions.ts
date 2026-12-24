@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
-import { cashiers, FinancialAccounts, financialTransactions, hallTables, orders, posSessions, type CashierShift } from "../../models/schema";
+import { cashiers, FinancialAccounts, financialTransactions, hallTables, orders, posOrderDetails, posSessions, type CashierShift } from "../../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { DbTx, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
@@ -13,6 +13,7 @@ import {
 import { buildPosReport, buildSessionSlip } from "../../helpers/posReport.helper";
 import { ON_TABLE } from "../../helpers/posDineIn.helper";
 import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
+import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
 
 const lockOwnSession = async (tx: DbTx, cashierManId: string, id: string) => {
     const [session] = await tx.select().from(posSessions)
@@ -149,8 +150,8 @@ export const addCashMovement = async (req: Request, res: Response) => {
 /** Tables this session opened that are not paid yet. */
 const openTables = async (conn: DbTx | typeof db, sessionId: string) => conn.select({
     id: orders.id, dailyOrderNumber: orders.dailyOrderNumber, tableNumber: hallTables.tblNumber, totalAmount: orders.totalAmount,
-}).from(orders).leftJoin(hallTables, eq(hallTables.id, orders.tableId))
-    .where(and(eq(orders.posSessionId, sessionId), inArray(orders.posStatus, [...ON_TABLE]))).orderBy(asc(orders.dailyOrderNumber));
+}).from(orders).innerJoin(posOrderDetails, posDetailsJoin).leftJoin(hallTables, eq(hallTables.id, posOrderDetails.tableId))
+    .where(and(eq(posOrderDetails.posSessionId, sessionId), inArray(posOrderDetails.posStatus, [...ON_TABLE]))).orderBy(asc(orders.dailyOrderNumber));
 
 /** Sales and cash of one session. X report while it is open, Z report after it closes. */
 const sessionReport = async (cashierManId: string, id: string) => {

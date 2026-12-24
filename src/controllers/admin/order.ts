@@ -75,6 +75,7 @@ import {
     ORDER_TYPE_LABELS,
     ORDER_SOURCE_LABELS,
 } from "../../services/ordersReportPdfService";
+import { isPosOrder } from "../../helpers/posOrderDetails.helper";
 
 export {
     resolveZoneFromCoords,
@@ -2261,7 +2262,7 @@ export const assignDelivery = async (req: Request, res: Response) => {
     if (existingOrder.restaurantId !== adminRestaurantId) throw new BadRequest("Unauthorized");
     if (adminBranchId && existingOrder.branchId !== adminBranchId) throw new BadRequest("Unauthorized");
 
-    if (existingOrder.posStatus) throw new BadRequest("This is a POS order. Assign the driver from the POS");
+    if (await isPosOrder(db, existingOrder.id)) throw new BadRequest("This is a POS order. Assign the driver from the POS");
     const orderType = existingOrder.orderType || (existingOrder as any).type;
     if (orderType !== "delivery") {
         throw new BadRequest("Cannot assign a delivery man to a non-delivery order");
@@ -2701,7 +2702,7 @@ export const transferOrderBranch = async (req: Request, res: Response) => {
     }
 
     // كاش وجلسة طلب الـ POS مرتبطان بفرعه
-    if (existingOrder.posStatus) throw new BadRequest("A POS order can't be transferred to another branch");
+    if (await isPosOrder(db, existingOrder.id)) throw new BadRequest("A POS order can't be transferred to another branch");
 
     // 6. Fetch previous branch details if exists
     let previousBranchName = "الفرع السابق";

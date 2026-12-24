@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
 import {
-    branches, captainOrders, food, halls, hallTables, orderChecks, orderItems, orderPayments, orders, restaurantSettings, users,
+    branches, captainOrders, food, halls, hallTables, orderChecks, orderItems, orderPayments, orders, posOrderDetails, restaurantSettings, users,
 } from "../../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
@@ -27,6 +27,7 @@ import { pricePosCart, unprocessable } from "../../helpers/posPricing.helper";
 import { runPosTx } from "../../helpers/posSession.helper";
 import { notifyPosBranch } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
+import { insertPosOrder, posDetailsJoin, posOrderColumns, updatePosOrder } from "../../helpers/posOrderDetails.helper";
 
 /** Tables T2 and T10 in the order people read them. */
 const byNumber = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
@@ -38,9 +39,10 @@ export const getTables = async (req: Request, res: Response) => {
     const hallId = req.query.hallId as string | undefined;
     const rows = await db.select({ hall: halls, table: hallTables }).from(halls).innerJoin(hallTables, eq(hallTables.hallId, halls.id))
         .where(and(eq(halls.branchId, branchId), hallId ? eq(halls.id, hallId) : undefined)).orderBy(asc(halls.createdAt), asc(halls.id));
-    const open = rows.length ? await db.select({ order: orders, captain: captainOrders.name, customer: users.name }).from(orders)
-        .leftJoin(captainOrders, eq(captainOrders.id, orders.captainId)).leftJoin(users, eq(users.id, orders.userId))
-        .where(and(inArray(orders.tableId, rows.map((r) => r.table.id)), inArray(orders.posStatus, [...ON_TABLE]))) : [];
+    const open = rows.length ? await db.select({ order: posOrderColumns, captain: captainOrders.name, customer: users.name }).from(orders)
+        .innerJoin(posOrderDetails, posDetailsJoin)
+        .leftJoin(captainOrders, eq(captainOrders.id, posOrderDetails.captainId)).leftJoin(users, eq(users.id, orders.userId))
+        .where(and(inArray(posOrderDetails.tableId, rows.map((r) => r.table.id)), inArray(posOrderDetails.posStatus, [...ON_TABLE]))) : [];
     const byTable = new Map(open.map((o) => [o.order.tableId, o]));
 
     const result = new Map<string, { id: string; name: string; tables: object[] }>();
@@ -76,7 +78,7 @@ export const openTable = async (req: Request, res: Response) => {
     const { tableId, guests, captainId, customerId, note, items } = req.body;
     const hash = hashRequest(req.body);
     const findByKey = async (conn: DbTx | typeof db) => {
-        const [order] = await conn.select().from(orders).where(eq(orders.idempotencyKey, key)).limit(1);
+        const [order] = await conn.select(posOrderColumns).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(eq(orders.idempotencyKey, key)).limit(1);
         if (order && order.posRequestHash !== hash) throw keyConflict();
         return order;
     };
@@ -105,21 +107,23 @@ export const openTable = async (req: Request, res: Response) => {
         if (captainHalls.length && !captainHalls.includes(table.hallId)) throw new BadRequest(`${captain!.name} doesn't work in this hall`);
 
         const now = new Date();
-        await tx.insert(orders).values({
-            id: orderId, orderNumber: `POS-${orderId.replace(/-/g, "").slice(0, 12).toUpperCase()}`, idempotencyKey: key, posRequestHash: hash,
+        await insertPosOrder(tx, {
+            id: orderId, orderNumber: `POS-${orderId.replace(/-/g, "").slice(0, 12).toUpperCase()}`, idempotencyKey: key,
             userId: customerId || null, restaurantId, branchId, orderSource: "pos", orderType: "dine_in",
-            tableId, captainId: captain?.id ?? null, guests, note: note || null,
+            note: note || null,
             subtotal: fromCents(priced.subtotal), taxAmount: fromCents(priced.tax), includedTaxAmount: fromCents(priced.includedTax),
             taxDetails: priced.taxLines, totalAmount: fromCents(priced.total),
-            status: "accepted", posStatus: "open", posPaymentStatus: "unpaid", statusChangedAt: now,
-            posSessionId: session.id, cashierManId: cashier.id, posDiscountIds: priced.discountIds,
+            status: "accepted", statusChangedAt: now,
             dailyOrderNumber: await getNextDailyOrderNumber(tx, restaurantId, settings, now, "pos"),
             durationOrderPreparing: settings?.maxDineInTime ?? 25, branchSnapshot: branchSnapshotOf(branch), createdAt: now,
+        }, {
+            posStatus: "open", posPaymentStatus: "unpaid", posSessionId: session.id, cashierManId: cashier.id,
+            tableId, captainId: captain?.id ?? null, guests, posDiscountIds: priced.discountIds, posRequestHash: hash,
         });
         await insertOrderItems(tx, orderId, priced.lines);
         await countDiscountUse(tx, priced.discountIds);
         await setOccupied(tx, tableId, true);
-        const [order] = await tx.select().from(orders).where(eq(orders.id, orderId));
+        const [order] = await tx.select(posOrderColumns).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(eq(orders.id, orderId));
         return { order, created: true };
     }).catch((err: any) => {
         const cause = err?.cause ?? err;
@@ -151,7 +155,7 @@ export const addItems = async (req: Request, res: Response) => {
         const fresh = priced.discountIds.filter((id) => !counted.includes(id));
         if (fresh.length) {
             await countDiscountUse(tx, fresh);
-            await tx.update(orders).set({ posDiscountIds: [...counted, ...fresh] }).where(eq(orders.id, locked.id));
+            await updatePosOrder(tx, locked.id, { posDiscountIds: [...counted, ...fresh] });
         }
         return { order: await recalculate(tx, locked), ids };
     });
@@ -206,7 +210,7 @@ export const sendToKitchen = async (req: Request, res: Response) => {
         const now = new Date();
         await tx.update(orderItems).set({ round, sentAt: now }).where(inArray(orderItems.id, ids));
         const changes = order.status === "preparing" ? {} : { status: "preparing" as const, statusChangedAt: now };
-        if (changes.status) await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+        if (changes.status) await updatePosOrder(tx, order.id, changes);
         return { order: { ...order, ...changes }, round, ids };
     });
     const data = await view(req, order);
@@ -264,7 +268,7 @@ export const moveTable = async (req: Request, res: Response) => {
         const order = await lockDineIn(tx, cashier.branchId, req.params.id);
         if (order.tableId === toTableId) return { order, from: null };
         await lockFreeTable(tx, cashier.branchId, toTableId);
-        await tx.update(orders).set({ tableId: toTableId }).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, { tableId: toTableId });
         await setOccupied(tx, order.tableId, false);
         await setOccupied(tx, toTableId, true);
         await logOrderEvent(tx, order.id, "move_table", cashier.id, { from: order.tableId, to: toTableId });
@@ -300,13 +304,13 @@ export const mergeOrders = async (req: Request, res: Response) => {
         const posDiscountIds = [...new Set([target, ...sources].flatMap((o) => parseJsonArray(o.posDiscountIds)))];
         await tx.update(orderItems).set({ orderId: target.id }).where(inArray(orderItems.orderId, sourceIds));
         const status = [target, ...sources].some((o) => o.status === "preparing") ? "preparing" as const : target.status;
-        await tx.update(orders).set({ guests, posDiscountIds, status }).where(eq(orders.id, target.id));
+        await updatePosOrder(tx, target.id, { guests, posDiscountIds, status });
         for (const s of sources) {
             await recalculate(tx, s);
-            await tx.update(orders).set({
+            await updatePosOrder(tx, s.id, {
                 posStatus: "merged", status: "cancelled", mergedIntoId: target.id, statusChangedAt: now, cancelledAt: now,
                 cancelReason: `Merged into order #${target.dailyOrderNumber}`, cancelReasonType: "restaurant",
-            }).where(eq(orders.id, s.id));
+            });
             await setOccupied(tx, s.tableId, false);
         }
         await logOrderEvent(tx, target.id, "merge", cashier.id, { sourceOrderIds: sourceIds });
@@ -325,7 +329,7 @@ export const printBill = async (req: Request, res: Response) => {
         // الأنواع الأخرى تطبع فقط
         if (order.orderType !== "dine_in" || !["open", "billing"].includes(order.posStatus!)) return order;
         assertNothingUnsent(await loadItems(tx, order.id));
-        await tx.update(orders).set({ posStatus: "billing" }).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, { posStatus: "billing" });
         return { ...order, posStatus: "billing" as const };
     });
     if (order.status === "cancelled") throw new ConflictError("This order is cancelled", { reason: "INVALID_TRANSITION", status: order.posStatus });
@@ -477,7 +481,7 @@ export const payOrder = async (req: Request, res: Response) => {
         await savePayments(tx, { session, orderId: order.id, cashierManId: cashier.id, payments, checkId, key, hash });
         if (check) await tx.update(orderChecks).set({ paidAt: new Date() }).where(and(eq(orderChecks.id, check.id), isNull(orderChecks.paidAt)));
         if (paying === balance) return completeDineIn(tx, order);
-        await tx.update(orders).set({ posPaymentStatus: "partial" }).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, { posPaymentStatus: "partial" });
         return { ...order, posPaymentStatus: "partial" as const };
     }).catch((err: any) => {
         const cause = err?.cause ?? err;

@@ -4,7 +4,7 @@ import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { db } from "../models/connection";
 import {
-    branches, cashierMen, cashiers, cashierShifts, FinancialAccounts, groupModules, orderEvents, orderPayments, orderRefunds, orders, posSessions,
+    branches, cashierMen, cashiers, cashierShifts, FinancialAccounts, groupModules, orderEvents, orderPayments, orderRefunds, orders, posOrderDetails, posSessions,
     restaurantSettings,
 } from "../models/schema";
 import { BadRequest } from "../Errors";
@@ -12,6 +12,7 @@ import { getDailyOrderResetStart } from "./getNextDailyOrderNumber";
 import { fromCents, toCents } from "./money.helper";
 import { printHeader, type PrintLine } from "./posOrder.helper";
 import { sessionNumber } from "./posSession.helper";
+import { posDetailsJoin } from "./posOrderDetails.helper";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -73,16 +74,17 @@ export const buildPosReport = async (where: SQL | undefined) => {
             .innerJoin(FinancialAccounts, eq(FinancialAccounts.id, posSessions.financialAccountId))
             .where(where).orderBy(asc(posSessions.openedAt), asc(posSessions.number)),
         db.select({
-            sessionId: posSessions.id, orderType: orders.orderType, platformId: orders.groupModuleId, platformName: groupModules.groupName,
-            status: orders.posStatus, paymentStatus: orders.posPaymentStatus, isDue: orders.isPlatformDue,
+            sessionId: posSessions.id, orderType: orders.orderType, platformId: posOrderDetails.groupModuleId, platformName: groupModules.groupName,
+            status: posOrderDetails.posStatus, paymentStatus: posOrderDetails.posPaymentStatus, isDue: posOrderDetails.isPlatformDue,
             n, total: total(orders.totalAmount), discount: total(orders.discountAmount), tax: total(orders.taxAmount),
             includedTax: total(orders.includedTaxAmount), delivery: total(orders.deliveryFee),
         }).from(orders)
-            .innerJoin(posSessions, eq(posSessions.id, orders.posSessionId))
+            .innerJoin(posOrderDetails, posDetailsJoin)
+            .innerJoin(posSessions, eq(posSessions.id, posOrderDetails.posSessionId))
             .innerJoin(cashierShifts, eq(cashierShifts.id, posSessions.cashierShiftId))
-            .leftJoin(groupModules, eq(groupModules.id, orders.groupModuleId))
+            .leftJoin(groupModules, eq(groupModules.id, posOrderDetails.groupModuleId))
             .where(where)
-            .groupBy(posSessions.id, orders.orderType, orders.groupModuleId, groupModules.groupName, orders.posStatus, orders.posPaymentStatus, orders.isPlatformDue),
+            .groupBy(posSessions.id, orders.orderType, posOrderDetails.groupModuleId, groupModules.groupName, posOrderDetails.posStatus, posOrderDetails.posPaymentStatus, posOrderDetails.isPlatformDue),
         db.select({
             accountId: FinancialAccounts.id, name: FinancialAccounts.name, type: FinancialAccounts.type, n, total: total(orderPayments.amount),
         }).from(orderPayments)
@@ -92,20 +94,21 @@ export const buildPosReport = async (where: SQL | undefined) => {
             .where(where).groupBy(FinancialAccounts.id, FinancialAccounts.name, FinancialAccounts.type),
         db.select({
             sessionId: posSessions.id, accountId: FinancialAccounts.id, name: FinancialAccounts.name, type: FinancialAccounts.type,
-            orderType: orders.orderType, platformId: orders.groupModuleId, platformName: groupModules.groupName, status: orders.posStatus,
+            orderType: orders.orderType, platformId: posOrderDetails.groupModuleId, platformName: groupModules.groupName, status: posOrderDetails.posStatus,
             n, total: total(orderRefunds.amount),
         }).from(orderRefunds)
             .innerJoin(orders, eq(orders.id, orderRefunds.orderId))
+            .innerJoin(posOrderDetails, posDetailsJoin)
             .innerJoin(posSessions, eq(posSessions.id, orderRefunds.sessionId))
             .innerJoin(cashierShifts, eq(cashierShifts.id, posSessions.cashierShiftId))
             .innerJoin(FinancialAccounts, eq(FinancialAccounts.id, orderRefunds.financialAccountId))
-            .leftJoin(groupModules, eq(groupModules.id, orders.groupModuleId))
+            .leftJoin(groupModules, eq(groupModules.id, posOrderDetails.groupModuleId))
             .where(where)
-            .groupBy(posSessions.id, FinancialAccounts.id, FinancialAccounts.name, FinancialAccounts.type, orders.orderType, orders.groupModuleId, groupModules.groupName, orders.posStatus),
+            .groupBy(posSessions.id, FinancialAccounts.id, FinancialAccounts.name, FinancialAccounts.type, orders.orderType, posOrderDetails.groupModuleId, groupModules.groupName, posOrderDetails.posStatus),
         db.select({ n, total: sql<string>`COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(${orderEvents.data}, '$.amount')) AS DECIMAL(12,2))), 0)` })
             .from(orderEvents)
-            .innerJoin(orders, eq(orders.id, orderEvents.orderId))
-            .innerJoin(posSessions, eq(posSessions.id, orders.posSessionId))
+            .innerJoin(posOrderDetails, eq(posOrderDetails.orderId, orderEvents.orderId))
+            .innerJoin(posSessions, eq(posSessions.id, posOrderDetails.posSessionId))
             .innerJoin(cashierShifts, eq(cashierShifts.id, posSessions.cashierShiftId))
             .where(and(eq(orderEvents.type, "void"), where)),
     ]);

@@ -13,6 +13,7 @@ import { v4 as uuidv4 } from "uuid";
 const roundMoney = (num: number) => Math.round((num + Number.EPSILON) * 100) / 100;
 
 import { toPlatformType, type PlatformType } from "../types/orderSources";
+import { isPosOrder } from "../helpers/posOrderDetails.helper";
 export type { PlatformType };
 
 /**
@@ -331,7 +332,7 @@ export async function settleDeliveredOrder(orderId: string, tx: any) {
 
     if (!order) return;
     // POS money goes to the drawer, never to the platform wallet
-    if (order.posStatus) return;
+    if (await isPosOrder(tx, orderId)) return;
     if (order.paymentStatus && order.paymentStatus !== "paid") return;
 
     // Idempotency check: don't settle the same order twice

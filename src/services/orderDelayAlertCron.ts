@@ -3,6 +3,7 @@ import { db } from "../models/connection";
 import { orders, orderDelayAlertGroups, branches, orderItems, restaurants } from "../models/schema";
 import { eq, and, inArray, or, isNull, gte } from "drizzle-orm";
 import { sendEmail } from "../utils/sendEmails";
+import { notPosOrder } from "../helpers/posOrderDetails.helper";
 
 /**
  * Generate a responsive, professional HTML template for order delay notifications.
@@ -279,7 +280,7 @@ export function initOrderDelayAlertCron() {
                         gte(orders.createdAt, oneDayAgo),
                         or(eq(orders.isDelayEmailSent, false), isNull(orders.isDelayEmailSent)),
                         inArray(orders.status, ["pending", "accepted", "preparing", "out_for_delivery"]),
-                        isNull(orders.posStatus)
+                        notPosOrder
                     )
                 )
                 .limit(50);

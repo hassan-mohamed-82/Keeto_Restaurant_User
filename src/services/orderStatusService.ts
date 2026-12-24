@@ -26,6 +26,7 @@ import {
     notifyDeliveryMan,
 } from "./socket/socketService";
 import { SOCKET_EVENTS } from "./socket/socketEvents";
+import { isPosOrder } from "../helpers/posOrderDetails.helper";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type OrderRow = typeof orders.$inferSelect;
@@ -267,7 +268,7 @@ export async function changeOrderStatus(params: ChangeOrderStatusParams): Promis
         if (!existing) throw new NotFound("Order not found");
 
         // Money and stock of a POS order are handled on the POS only
-        if (existing.posStatus) {
+        if (await isPosOrder(tx, existing.id)) {
             throw new ConflictError("This is a POS order. Change it from the POS", { reason: "POS_ORDER" });
         }
 

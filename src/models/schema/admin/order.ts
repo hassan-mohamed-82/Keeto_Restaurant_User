@@ -9,8 +9,7 @@ import {
     int,
     json,
     boolean,
-    index,
-    foreignKey
+    index
 } from "drizzle-orm/mysql-core";
 import { sql, relations } from "drizzle-orm";
 import { restaurants } from "./restaurants";
@@ -22,7 +21,6 @@ import { ORDER_SOURCES } from "../../../types/orderSources";
 import { selectReasons } from "./selectReasons";
 import { deliveryMen } from "./delivery_man";
 import { shippingCompanies } from "./shippingCompany";
-import { groupModules } from "./groupModules";
 
 // ==========================================
 // 1. جدول الطلبات (Orders Table)
@@ -221,36 +219,12 @@ export const orders = mysqlTable("orders", {
     // يستخدمه الـ Cron لمعرفة كم مضى على دخول الأوردر حالته الحالية.
     statusChangedAt: timestamp("status_changed_at"),
 
-    // POS only: outside platform (Talabat...) the order came from. NULL for every other order
-    groupModuleId: char("group_module_id", { length: 36 }),
-    // true = the platform pays the restaurant later (its due switch when the order was created)
-    isPlatformDue: boolean("is_platform_due").notNull().default(false),
-    // POS orders only. `status` above keeps the closest online status, so reports and lists still work
-    posStatus: mysqlEnum("pos_status", POS_ORDER_STATUSES),
-    posPaymentStatus: mysqlEnum("pos_payment_status", ["unpaid", "partial", "paid", "due", "partially_refunded", "refunded"]),
-    // Foreign keys to pos_sessions and cashier_men are in the migration (posSessions.ts would import this file in a circle)
-    posSessionId: char("pos_session_id", { length: 36 }),
-    cashierManId: char("cashier_man_id", { length: 36 }),
-    // Same idempotency key with a different body is refused
-    posRequestHash: char("pos_request_hash", { length: 64 }),
-    // Dine-in only. Foreign keys are in the migration
-    tableId: char("table_id", { length: 36 }),
-    captainId: char("captain_id", { length: 36 }),
-    guests: int("guests"),
-    mergedIntoId: char("merged_into_id", { length: 36 }),
-    // Discounts already counted as used by this order, so a second round doesn't count them again
-    posDiscountIds: json("pos_discount_ids").$type<string[]>(),
-
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
     createdAt: timestamp("created_at").defaultNow(),
 }, (table) => ({
     // يستخدمه الـ Cron للبحث في الأوردرات النشطة حسب وقت دخول الحالة
     statusChangedIdx: index("idx_orders_status_changed").on(table.status, table.statusChangedAt),
-    tableStatusIdx: index("idx_orders_table_status").on(table.tableId, table.posStatus),
-    posSessionIdx: index("idx_orders_pos_session").on(table.posSessionId),
     branchCreatedIdx: index("idx_orders_branch_created").on(table.branchId, table.createdAt),
-    groupModuleIdx: index("idx_orders_group_module").on(table.groupModuleId, table.createdAt),
-    groupModuleFk: foreignKey({ name: "fk_orders_group_module", columns: [table.groupModuleId], foreignColumns: [groupModules.id] }),
 }));
 
 // ==========================================

@@ -2,13 +2,14 @@ import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../models/connection";
 import {
-    halls, hallTables, orderChecks, orderEvents, orderItems, orderPayments, orders, type OrderCheck, type PosOrderEvent,
+    halls, hallTables, orderChecks, orderEvents, orderItems, orderPayments, orders, posOrderDetails, type OrderCheck, type PosOrderEvent,
 } from "../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../Errors";
 import type { DbTx } from "./financialLedger.helper";
 import { fromCents, toCents } from "./money.helper";
 import { priceToCents } from "./posCatalog.helper";
 import { lockPosOrder, notifyPosOrder, parseJson, type OrderRow } from "./posOrder.helper";
+import { posDetailsJoin, updatePosOrder } from "./posOrderDetails.helper";
 import { resolveOrderTaxes } from "./tax.helper";
 import { notifyPosBranch } from "../services/socket/socketService";
 import { SOCKET_EVENTS } from "../services/socket/socketEvents";
@@ -19,8 +20,8 @@ export type ItemRow = typeof orderItems.$inferSelect;
 export const ON_TABLE = ["open", "billing"] as const;
 
 export const findTableOrder = async (conn: DbTx | typeof db, tableId: string) => {
-    const [row] = await conn.select({ id: orders.id, orderNumber: orders.orderNumber }).from(orders)
-        .where(and(eq(orders.tableId, tableId), inArray(orders.posStatus, [...ON_TABLE]))).limit(1);
+    const [row] = await conn.select({ id: orders.id, orderNumber: orders.orderNumber }).from(orders).innerJoin(posOrderDetails, posDetailsJoin)
+        .where(and(eq(posOrderDetails.tableId, tableId), inArray(posOrderDetails.posStatus, [...ON_TABLE]))).limit(1);
     return row;
 };
 
@@ -41,10 +42,10 @@ export const setOccupied = async (tx: DbTx, tableId: string | null, occupied: bo
 
 /** Admin changes that would take the table away from guests who are sitting on it. */
 export const assertNoOpenOrder = async (where: { tableId: string } | { hallId: string }) => {
-    const [busy] = await db.select({ number: hallTables.tblNumber }).from(orders)
-        .innerJoin(hallTables, eq(hallTables.id, orders.tableId))
+    const [busy] = await db.select({ number: hallTables.tblNumber }).from(posOrderDetails)
+        .innerJoin(hallTables, eq(hallTables.id, posOrderDetails.tableId))
         .where(and(
-            inArray(orders.posStatus, [...ON_TABLE]),
+            inArray(posOrderDetails.posStatus, [...ON_TABLE]),
             "tableId" in where ? eq(hallTables.id, where.tableId) : eq(hallTables.hallId, where.hallId),
         )).limit(1);
     if (busy) throw new ConflictError(`Table ${busy.number} has an open order. Close it on the POS first`, { reason: "TABLE_OCCUPIED" });
@@ -113,7 +114,7 @@ export const recalculate = async (tx: DbTx, order: OrderRow): Promise<OrderRow> 
         includedTaxAmount: fromCents(priceToCents(taxes.includedTaxAmount)), taxDetails: taxes.taxes,
         totalAmount: fromCents(subtotal + priceToCents(taxes.taxAmount)),
     };
-    await tx.update(orders).set({ ...changes, posStatus: "open" }).where(eq(orders.id, order.id));
+    await updatePosOrder(tx, order.id, { ...changes, posStatus: "open" });
     return { ...order, ...changes, posStatus: "open" };
 };
 
@@ -124,7 +125,7 @@ export const completeDineIn = async (tx: DbTx, order: OrderRow): Promise<OrderRo
         posStatus: "completed", status: "delivered", posPaymentStatus: "paid", paymentStatus: "paid", statusChangedAt: now, deliveredAt: now,
     } as const;
     await dropUnpaidChecks(tx, order.id);
-    await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+    await updatePosOrder(tx, order.id, changes);
     await setOccupied(tx, order.tableId, false);
     return { ...order, ...changes };
 };

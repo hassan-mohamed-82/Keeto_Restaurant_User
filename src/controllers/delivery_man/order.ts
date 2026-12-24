@@ -24,6 +24,7 @@ import { notifyPosOrder } from "../../helpers/posOrder.helper";
 import { runPosTx } from "../../helpers/posSession.helper";
 import { notifyShippingCompany, notifyOrderTracking } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
+import { isPosOrder } from "../../helpers/posOrderDetails.helper";
 
 // ==========================================
 // GET /delivery-man/orders/assigned
@@ -289,7 +290,7 @@ export const markOrderPickedUp = async (req: Request, res: Response) => {
     }
 
     // POS order: its own status, no platform wallet
-    if (order.posStatus) {
+    if (await isPosOrder(db, order.id)) {
         notifyPosOrder(await runPosTx((tx) => moveByDriver(tx, order.id, deliveryManId, "out_for_delivery")));
         return SuccessResponse(res, { message: "Order marked as picked up successfully" });
     }
@@ -377,7 +378,7 @@ export const markOrderDelivered = async (req: Request, res: Response) => {
 
     if (!existingOrder) throw new NotFound("Order not found or not assigned to you");
 
-    if (existingOrder.posStatus) {
+    if (await isPosOrder(db, existingOrder.id)) {
         notifyPosOrder(await runPosTx((tx) => moveByDriver(tx, existingOrder.id, deliveryManId, "delivered")));
         return SuccessResponse(res, { message: "Order has been marked as delivered successfully" });
     }
@@ -515,7 +516,7 @@ export const rejectOrderCourierEndpoint = async (req: Request, res: Response) =>
     }
 
     // الكاشير يختار سائقاً آخر، بدون توزيع تلقائي
-    if (order.posStatus) {
+    if (await isPosOrder(db, order.id)) {
         notifyPosOrder(await runPosTx((tx) => moveByDriver(tx, order.id, deliveryManId, "reject")));
         return SuccessResponse(res, { message: "Order rejected. The restaurant will choose another driver" });
     }

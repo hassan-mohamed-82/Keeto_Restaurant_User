@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
-import { deliveryMen, orderPayments, orders } from "../../models/schema";
+import { deliveryMen, orderPayments, orders, posOrderDetails } from "../../models/schema";
 import { ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { sendPushNotification } from "../../utils/notifications";
@@ -18,6 +18,7 @@ import { unprocessable } from "../../helpers/posPricing.helper";
 import { runPosTx } from "../../helpers/posSession.helper";
 import { notifyPosBranch } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
+import { posDetailsJoin, updatePosOrder } from "../../helpers/posOrderDetails.helper";
 
 // GET /delivery-men?available=true
 export const getDrivers = async (req: Request, res: Response) => {
@@ -32,9 +33,9 @@ export const getDrivers = async (req: Request, res: Response) => {
 
     // كاش طلبات الـ POS التي سلمها السائق ولم يورده بعد
     const cash = drivers.length ? await db.select({ id: orders.deliveryManId, total: sql<string>`SUM(${orders.totalAmount})` }).from(orders)
-        .where(and(
+        .innerJoin(posOrderDetails, posDetailsJoin).where(and(
             inArray(orders.deliveryManId, drivers.map((d) => d.id)), eq(orders.branchId, branchId),
-            eq(orders.posStatus, "delivered"), eq(orders.posPaymentStatus, "unpaid"),
+            eq(posOrderDetails.posStatus, "delivered"), eq(posOrderDetails.posPaymentStatus, "unpaid"),
         )).groupBy(orders.deliveryManId) : [];
     return SuccessResponse(res, {
         message: "Drivers fetched successfully",
@@ -60,7 +61,7 @@ export const assignDriver = async (req: Request, res: Response) => {
         if (holdsDriver(order)) await addToDriver(tx, order.deliveryManId!, -1);
         await addToDriver(tx, driver.id, 1);
         const changes = { deliveryManId: driver.id, shippingStatus: "assigned" as const, shippingAssignedAt: new Date() };
-        await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, changes);
         return { order: { ...order, ...changes }, changed: true };
     });
     if (changed) {
@@ -140,7 +141,7 @@ export const collectCash = async (req: Request, res: Response) => {
             posPaymentStatus: cents === total ? "paid" : "partial", paymentStatus: "paid",
             isCashCollected: true, cashCollectedAt: now, cashCollectedBy: cashier.id,
         };
-        await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, changes);
         return { ...order, ...changes };
     }).catch((err: any) => {
         const cause = err?.cause ?? err;

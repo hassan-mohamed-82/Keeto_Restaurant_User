@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, like, lte, or, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
-import { hallTables, orderItems, orderPayments, orderRefunds, orders, POS_ORDER_STATUSES, selectReasons, users } from "../../models/schema";
+import { hallTables, orderItems, orderPayments, orderRefunds, orders, posOrderDetails, POS_ORDER_STATUSES, selectReasons, users } from "../../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { parseFilterDate } from "../../utils/filterDate";
@@ -18,6 +18,7 @@ import {
 import { dropUnpaidChecks, logOrderEvent, notifyDineIn, setOccupied } from "../../helpers/posDineIn.helper";
 import { addToDriver, holdsDriver, moveDelivery } from "../../helpers/posDelivery.helper";
 import { runPosTx } from "../../helpers/posSession.helper";
+import { posDetailsJoin, posOrderColumns, updatePosOrder } from "../../helpers/posOrderDetails.helper";
 
 type PosStatus = (typeof POS_ORDER_STATUSES)[number];
 type NextStatus = "preparing" | "ready" | "out_for_delivery" | "delivered" | "completed";
@@ -49,16 +50,16 @@ export const getOrders = async (req: Request, res: Response) => {
         eq(orders.branchId, branchId),
         excludeUnpaidVisaOrders(),
         statuses.length ? or(
-            pos.length ? inArray(orders.posStatus, pos) : undefined,
-            online.length ? and(isNull(orders.posStatus), inArray(orders.status, online)) : undefined,
+            pos.length ? inArray(posOrderDetails.posStatus, pos) : undefined,
+            online.length ? and(isNull(posOrderDetails.posStatus), inArray(orders.status, online)) : undefined,
         ) : undefined,
-        q.source === "pos" ? isNotNull(orders.posStatus) : q.source === "online" ? isNull(orders.posStatus) : undefined,
+        q.source === "pos" ? isNotNull(posOrderDetails.posStatus) : q.source === "online" ? isNull(posOrderDetails.posStatus) : undefined,
         q.orderType ? eq(orders.orderType, q.orderType as "takeaway") : undefined,
-        q.sessionId ? eq(orders.posSessionId, q.sessionId) : undefined,
-        q.groupModuleId ? eq(orders.groupModuleId, q.groupModuleId) : undefined,
+        q.sessionId ? eq(posOrderDetails.posSessionId, q.sessionId) : undefined,
+        q.groupModuleId ? eq(posOrderDetails.groupModuleId, q.groupModuleId) : undefined,
         q.deliveryManId ? eq(orders.deliveryManId, q.deliveryManId) : undefined,
-        q.tableId ? eq(orders.tableId, q.tableId) : undefined,
-        q.paymentStatus ? eq(orders.posPaymentStatus, q.paymentStatus as "paid") : undefined,
+        q.tableId ? eq(posOrderDetails.tableId, q.tableId) : undefined,
+        q.paymentStatus ? eq(posOrderDetails.posPaymentStatus, q.paymentStatus as "paid") : undefined,
         q.from ? gte(orders.createdAt, parseFilterDate(q.from, "start")) : undefined,
         q.to ? lte(orders.createdAt, parseFilterDate(q.to, "end")) : undefined,
         search ? or(
@@ -67,9 +68,10 @@ export const getOrders = async (req: Request, res: Response) => {
         ) : undefined,
     );
     const [[{ n }], rows] = await Promise.all([
-        db.select({ n: count() }).from(orders).leftJoin(users, eq(users.id, orders.userId)).where(where),
-        db.select({ order: orders, customerName: users.name, tableNumber: hallTables.tblNumber }).from(orders)
-            .leftJoin(users, eq(users.id, orders.userId)).leftJoin(hallTables, eq(hallTables.id, orders.tableId)).where(where)
+        db.select({ n: count() }).from(orders).leftJoin(posOrderDetails, posDetailsJoin)
+            .leftJoin(users, eq(users.id, orders.userId)).where(where),
+        db.select({ order: posOrderColumns, customerName: users.name, tableNumber: hallTables.tblNumber }).from(orders).leftJoin(posOrderDetails, posDetailsJoin)
+            .leftJoin(users, eq(users.id, orders.userId)).leftJoin(hallTables, eq(hallTables.id, posOrderDetails.tableId)).where(where)
             .orderBy(desc(orders.createdAt), desc(orders.id)).limit(limit).offset((page - 1) * limit),
     ]);
     return SuccessResponse(res, {
@@ -128,7 +130,7 @@ export const changeStatus = async (req: Request, res: Response) => {
         const changes = {
             posStatus: status, status: ONLINE_STATUS[status], statusChangedAt: now, ...(status === "completed" ? { deliveredAt: now } : {}),
         };
-        await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, changes);
         return { order, changes };
     });
     notify(order, changes);
@@ -183,7 +185,7 @@ export const cancelOrder = async (req: Request, res: Response) => {
             ...(holdsDriver(order) ? { shippingStatus: "pending_dispatch" as const } : {}),
         };
         if (holdsDriver(order)) await addToDriver(tx, order.deliveryManId!, -1);
-        await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, changes);
         if (isDineIn) {
             await dropUnpaidChecks(tx, order.id);
             await setOccupied(tx, order.tableId, false);
@@ -282,7 +284,7 @@ export const refundOrder = async (req: Request, res: Response) => {
             posPaymentStatus: full ? "refunded" : "partially_refunded",
             ...(full && order.posStatus === "completed" ? { posStatus: "refunded", status: "refund", statusChangedAt: new Date() } : {}),
         };
-        await tx.update(orders).set(changes).where(eq(orders.id, order.id));
+        await updatePosOrder(tx, order.id, changes);
         return { refund, created: true as const, order, changes };
     }).catch((err: any) => {
         const cause = err?.cause ?? err;

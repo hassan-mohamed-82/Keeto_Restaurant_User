@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { db } from "../models/connection";
 import { orders, restaurantSettings } from "../models/schema";
 import { changeOrderStatus } from "./orderStatusService";
+import { notPosOrder } from "../helpers/posOrderDetails.helper";
 
 const ACTIVE_STATUSES = ["preparing", "out_for_delivery"] as const;
 const MIN_AGE_MS = 5 * 60 * 1000; // safety minimum; orders newer than this are never eligible
@@ -91,7 +92,7 @@ export async function processAutoDeliverOrders(): Promise<number> {
             // فقط الأوردرات التي دخلت حالتها قبل MIN_AGE_MS على الأقل
             .where(and(
                 inArray(orders.status, ACTIVE_STATUSES),
-                isNull(orders.posStatus), // the cashier completes POS orders
+                notPosOrder, // the cashier completes POS orders
                 lt(orders.statusChangedAt, minCutoff),
                 // Restaurant switch: skip restaurants that turned auto-deliver off.
                 // No settings row (NULL) = enabled, same as before the switch existed.
