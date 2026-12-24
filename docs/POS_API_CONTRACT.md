@@ -456,7 +456,7 @@ Response `data`:
 
 #### GET `/menu`
 
-**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. finalPrice is price after the running offer or product discount. version changes only when the content changes. For products sold by weight, send weight in weightUnit. The menu.updated event is not built yet, so reload the menu at shift start and on a refresh button.
+**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. finalPrice is price after the running offer or product discount. image is the full link of the picture. version is a fingerprint of this answer: it changes only when something in the menu changes (price, name, image, availability). Save it with the menu for the same orderType, groupModuleId and lang; if a reload returns the same version, there is no need to redraw or save the menu again. For products sold by weight, send weight in weightUnit. The menu.updated event is not built yet, so reload the menu at shift start and on a refresh button.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -469,16 +469,27 @@ Response `data`:
 ```json
 {
   "version": "9f2c41d07be3a815",
-  "categories": [ { "id": "cat3…", "name": "Grill", "sort": 1 } ],
+  "categories": [
+    {
+      "id": "cat3…",
+      "name": "Grill",
+      "image": "https://…/categories/grill.webp",
+      "sort": 1
+    }
+  ],
   "foods": [
     {
       "id": "f2a9…",
       "categoryId": "cat3…",
+      "subcategoryId": "sub1…",
       "name": "Chicken shawarma",
+      "image": "https://…/foods/shawarma.webp",
       "price": "95.00",
       "finalPrice": "95.00",
       "soldBy": "unit",
       "weightUnit": null,
+      "allowCustomWeight": false,
+      "maxQuantity": null,
       "available": true,
       "variations": [
         {
@@ -488,7 +499,17 @@ Response `data`:
           "multi": false,
           "min": null,
           "max": null,
-          "options": [ { "id": "o3…", "name": "Large", "price": "20.00", "addons": [] } ]
+          "options": [
+            {
+              "id": "o3…",
+              "name": "Large",
+              "price": "20.00",
+              "priceMode": "fixed",
+              "weightValue": null,
+              "isDefault": false,
+              "addons": []
+            }
+          ]
         }
       ],
       "addons": [ { "id": "ad7…", "name": "Extra garlic", "price": "10.00" } ],
