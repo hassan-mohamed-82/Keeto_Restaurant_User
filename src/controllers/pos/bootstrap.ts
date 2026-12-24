@@ -7,7 +7,7 @@ import {
 import { NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { formatBranchModules } from "../../helpers/branchModules.helper";
-import { getShiftWindow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { findShiftForNow, timeToMinutes } from "../../helpers/shiftTime.helper";
 import { parseJsonArray } from "../../helpers/localization.helper";
 import { getCashier } from "../../middlewares/cashierAuth";
 
@@ -47,6 +47,7 @@ export const getBootstrap = async (_req: Request, res: Response) => {
     const active = formatBranchModules(branch.modules);
     const { modules: _modules, ...branchInfo } = branch;
 
+    const currentShiftId = findShiftForNow(shiftRows, now)?.shift.id;
     return SuccessResponse(res, {
         message: "Bootstrap fetched successfully",
         data: {
@@ -76,7 +77,8 @@ export const getBootstrap = async (_req: Request, res: Response) => {
                 id: s.id, name: s.name, nameAr: s.nameAr, nameFr: s.nameFr,
                 startTime: s.from.slice(0, 5), endTime: s.to.slice(0, 5),
                 maxStartTime: s.maxStartTime ? timeToMinutes(s.maxStartTime) : 0,
-                canStart: !!getShiftWindow(s, now),
+                // الوردية التي ستبدأ لو ضغط الكاشير الآن (واحدة على الأكثر)
+                canStart: s.id === currentShiftId,
             })),
         },
     });

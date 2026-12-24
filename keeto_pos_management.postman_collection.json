@@ -3908,7 +3908,7 @@
                     "bootstrap"
                   ]
                 },
-                "description": "Modules, platforms, shifts (canStart), cash points, accounts and printers of the cashier's branch. Choose shiftId and cashPointId from it."
+                "description": "Modules, platforms, shifts (canStart), cash points, accounts and printers of the cashier's branch. canStart marks the shift that starts now. Choose cashPointId from it."
               },
               "response": []
             },
@@ -3992,7 +3992,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"shiftId\": \"{{shiftId}}\",\n  \"cashPointId\": \"{{cashPointId}}\",\n  \"openingCash\": \"500.00\"\n}",
+                  "raw": "{\n  \"cashPointId\": \"{{cashPointId}}\",\n  \"openingCash\": \"500.00\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -4010,7 +4010,7 @@
                     "start"
                   ]
                 },
-                "description": "cashPointId can be left out when the branch has one active POS. Without openingCash, the cash the POS holds now is used."
+                "description": "The server picks the shift by the time now. cashPointId can be left out when the branch has one active POS. Without openingCash, the cash the POS holds now is used."
               },
               "response": []
             },

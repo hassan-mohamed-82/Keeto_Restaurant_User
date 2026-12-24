@@ -1,5 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import redis from "../config/redis";
+import { refreshPosMenu } from "../helpers/posMenuCache.helper";
+
+/** Changing an order never changes the menu, and it happens all day. */
+const ORDER_ROUTES = /^\/api\/restaurant\/order(\/|\?|$)/;
 
 export const invalidateCache = (req: Request, res: Response, next: NextFunction) => {
     // Only intercept modifying requests
@@ -11,6 +15,8 @@ export const invalidateCache = (req: Request, res: Response, next: NextFunction)
 
             // Only invalidate if the request was successful
             if (res.statusCode >= 200 && res.statusCode < 300) {
+                const restaurantId = req.user?.restaurantId || req.user?.id;
+                if (restaurantId && !ORDER_ROUTES.test(req.originalUrl)) await refreshPosMenu(restaurantId);
                 try {
                     // Invalidate home screen
                     await redis.del('home_screen_data');

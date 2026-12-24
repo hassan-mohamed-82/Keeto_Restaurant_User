@@ -6,7 +6,7 @@ import { cashierMen, cashierShifts, posSessions, shifts } from "../../models/sch
 import { ConflictError, ForbiddenError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { fromCents, toCents } from "../../helpers/money.helper";
-import { getShiftWindow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { findShiftForNow, timeToMinutes } from "../../helpers/shiftTime.helper";
 import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
 import { openFirstSession } from "./sessions";
 import { getCashier } from "../../middlewares/cashierAuth";
@@ -16,7 +16,8 @@ import type { DbTx } from "../../helpers/financialLedger.helper";
 // وردية الكاشير على الـ POS. إدارة الورديات نفسها في controllers/admin/shifts.ts
 const shiftNotStarted = () => new ConflictError("Start a shift first", { reason: "SHIFT_NOT_STARTED" });
 
-// POST /shifts/start  { shiftId, cashPointId?, openingCash? }
+// POST /shifts/start  { cashPointId?, openingCash? }
+// الكاشير لا يختار الوردية: السيرفر يحددها من وقت الفتح
 // يبدأ الوردية ويفتح جلسة الدرج معاً: لو الجلسة لم تفتح، الوردية لا تبدأ
 export const startShift = async (req: Request, res: Response) => {
     const cashier = getCashier(res);
@@ -32,25 +33,26 @@ export const startShift = async (req: Request, res: Response) => {
             });
         }
 
-        const [shift] = await tx.select().from(shifts)
-            .where(and(eq(shifts.id, req.body.shiftId), eq(shifts.branchId, cashier.branchId))).limit(1);
-        const window = shift?.status === "active" ? getShiftWindow(shift, now) : null;
-        if (!shift || !window) {
-            throw new ForbiddenError("This shift is not available now", {
+        const branchShifts = await tx.select().from(shifts)
+            .where(and(eq(shifts.branchId, cashier.branchId), eq(shifts.status, "active")));
+        const found = findShiftForNow(branchShifts, now);
+        if (!found) {
+            throw new ForbiddenError("There is no shift at this time", {
                 reason: "SHIFT_NOT_AVAILABLE",
-                ...(shift?.status === "active" && {
-                    startTime: shift.from.slice(0, 5), endTime: shift.to.slice(0, 5),
-                    maxStartTime: shift.maxStartTime ? timeToMinutes(shift.maxStartTime) : 0,
-                }),
+                shifts: branchShifts.map((s) => ({
+                    name: s.name, startTime: s.from.slice(0, 5), endTime: s.to.slice(0, 5),
+                    maxStartTime: s.maxStartTime ? timeToMinutes(s.maxStartTime) : 0,
+                })),
             });
         }
+        const { shift, endAt } = found;
 
         const id = uuidv4();
         await tx.insert(cashierShifts).values({
             id, restaurantId: cashier.restaurantId, branchId: cashier.branchId,
             shiftId: shift.id, shiftName: shift.name,
             cashierManId: cashier.id, openCashierManId: cashier.id,
-            startedAt: now, expectedEndAt: window.endAt,
+            startedAt: now, expectedEndAt: endAt,
         });
         const [row] = await tx.select().from(cashierShifts).where(eq(cashierShifts.id, id));
         const session = await openFirstSession(tx, cashier, row, req.body.cashPointId, req.body.openingCash);

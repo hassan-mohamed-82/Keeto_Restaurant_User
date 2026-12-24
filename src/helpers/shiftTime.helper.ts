@@ -39,3 +39,20 @@ export const getShiftWindow = (
     }
     return null;
 };
+
+/**
+ * The shift that starts if a cashier begins `now`. The cashier never chooses it.
+ * When two fit (one still running, the next open early by maxStartTime), the one that starts
+ * later wins: whoever comes at 15:45 is there for the 16:00 shift.
+ */
+export const findShiftForNow = <T extends { id: string; from: string; to: string; maxStartTime?: string | null }>(
+    list: T[], now: Date = new Date()
+): { shift: T; startAt: Date; endAt: Date } | null => {
+    const fits = list.flatMap((shift) => {
+        const window = getShiftWindow(shift, now);
+        return window ? [{ shift, ...window }] : [];
+    });
+    fits.sort((a, b) => b.startAt.getTime() - a.startAt.getTime()
+        || a.endAt.getTime() - b.endAt.getTime() || a.shift.id.localeCompare(b.shift.id));
+    return fits[0] ?? null;
+};

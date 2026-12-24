@@ -28,17 +28,17 @@ The request and response of every POS endpoint, and what each one does. **Start 
 |---|---|---|
 | `Authorization` | `Bearer <token>` | All endpoints except `/auth/login` |
 | `Accept-Language` | `ar`, `en` or `fr` | Optional, for translated names |
-| `X-Device-Id` | terminal id | All POS calls |
+| `X-Device-Id` | terminal id | Optional. The server does not use it yet |
 | `X-Session-Id` | session id | Checkout, dine-in order create, payments, refunds and cash collection, when the cashier has more than one open session |
 | `Idempotency-Key` | a new UUID | Checkout, dine-in order create, payments, refunds, cash collection. Repeating the same key never charges twice |
 
 #### 0.3 Response and error format
 
-Examples in this document show only what is inside `data`.
-
 ```json
-{ "success": true, "data": {} }
+{ "success": true, "data": { "message": "Orders fetched successfully", "data": {} } }
 ```
+
+**Examples in this document show what is inside `data.data`.** Two exceptions put their fields directly in `data`: `POST /auth/login`, and the admin endpoints marked that way. A list has `pagination` next to it, inside `data`. A new record returns 201, everything else 200.
 
 ```json
 {
@@ -47,13 +47,13 @@ Examples in this document show only what is inside `data`.
 }
 ```
 
-The app shows `message` to the cashier and uses `details.reason` in its code. Lists return `{ "data": [], "pagination": { "page": 1, "limit": 20, "totalItems": 134, "totalPages": 7 } }`.
+The app shows `message` to the cashier and uses `details.reason` in its code. A failed validation returns 400 with `details` as a list: `[{ "field": "email", "message": "Invalid email" }]`. Lists return `{ "message": "…", "data": [], "pagination": { "page": 1, "limit": 20, "totalItems": 134, "totalPages": 7 } }`.
 
 #### 0.4 Rules
 
 - **Money** is text with 2 decimals, such as `"125.50"`. The only exception is `cash` on the POS in the admin panel, which is a number.
 - **The server calculates every price.** The app only shows the totals it receives.
-- **The app doesn't cache.** Bootstrap and menu are read fresh on every call. `version` in the menu changes only when its content changes.
+- **Caching.** The server keeps the menu in Redis and builds it again after an admin change. Bootstrap is read fresh on every call. `version` in the menu changes only when its content changes.
 - **Restaurant and branch** come from the token. The POS app never sends them.
 
 ## PART 1: STATUS RULES
@@ -87,7 +87,7 @@ The app shows `message` to the cashier and uses `details.reason` in its code. Li
 
 ## PART 2: ADMIN SETUP (`/api/restaurant`)
 
-**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, before starting the new code.
+**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, before starting the new code.
 
 ### 2.1 Cashiers who log in: `/cashier-men`
 
@@ -188,6 +188,2355 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
 | GET `/report/cash` | Cash by restaurant, branch, POS and account |
 | GET `/report/pos` | POS sales and cash differences by branch, POS, cashier, day, order type, platform and account. Filters: `startDate`, `endDate`, `branchId`, `cashierId` (POS), `cashierManId`, `shiftId`. Default: today |
 
+### 2.8 Every admin endpoint with all its keys
+
+These use the admin token. Paths are relative to `/api`. Requests and answers come from test runs; a few come from the code.
+
+#### Auth
+
+**POST `/restaurant/auth/login`**: Login. This answer is directly in data.
+
+Request:
+
+```json
+{ "email": "owner@example.com", "password": "••••••", "deviceType": "web" }
+```
+
+Response:
+
+```json
+{
+  "message": "Owner logged in successfully",
+  "token": "eyJhbGci…",
+  "refreshToken": "eyJhbGci…",
+  "admin": {
+    "id": "id…",
+    "name": "O",
+    "email": "owner@example.com",
+    "phoneNumber": "…",
+    "roleId": null,
+    "permissions": [],
+    "status": "active",
+    "type": "owner",
+    "restaurantId": "r1…",
+    "restaurantName": "PM",
+    "restaurantNameAr": null,
+    "restaurantNameFr": null,
+    "restaurantLogo": "…",
+    "branchId": null,
+    "branchName": null,
+    "branchNameAr": null,
+    "branchNameFr": null,
+    "fcmToken": null
+  },
+  "schedules": []
+}
+```
+
+**POST `/restaurant/auth/refresh`**: Refresh token. This answer is directly in data.
+
+Request:
+
+```json
+{ "refreshToken": "adminRefreshToken…" }
+```
+
+Response:
+
+```json
+{
+  "message": "Token refreshed successfully",
+  "token": "eyJhbGci…",
+  "refreshToken": "eyJhbGci…"
+}
+```
+
+**POST `/restaurant/auth/logout`**: Logout. This answer is directly in data.
+
+Request:
+
+```json
+{ "refreshToken": "adminRefreshToken…", "deviceType": "web" }
+```
+
+Response:
+
+```json
+{ "message": "Logged out successfully and FCM token dissociated" }
+```
+
+#### Branches (pick one)
+
+**GET `/restaurant/branches`**: Get my branches.
+
+Response:
+
+```json
+[
+  {
+    "id": "id…",
+    "name": "PM branch",
+    "nameAr": null,
+    "nameFr": null,
+    "address": "…",
+    "addressAr": null,
+    "addressFr": null,
+    "deliveryRadiusKm": "0.00",
+    "lat": null,
+    "lng": null,
+    "phoneNumber": null,
+    "status": "active",
+    "inactiveReason": null,
+    "visa_status": true,
+    "cash_status": true,
+    "modules": [ "delivery" ],
+    "zone": null
+  }
+]
+```
+
+#### Financial Accounts
+
+**POST `/restaurant/FinancialAccount`**: Create card account. type is cash, card, wallet or bank. in_POS lets a POS use it. This answer is directly in data.
+
+Request:
+
+```json
+{
+  "name": "Visa machine",
+  "branchId": "branchId…",
+  "type": "card",
+  "balance": "0",
+  "in_POS": true,
+  "isActive": true,
+  "imageUrl": null
+}
+```
+
+Response:
+
+```json
+{ "message": "Financial account created successfully", "id": "id…" }
+```
+
+**POST `/restaurant/FinancialAccount`**: Create branch safe. This answer is directly in data. Same answer as "Create card account".
+
+Request:
+
+```json
+{
+  "name": "Branch safe",
+  "branchId": "branchId…",
+  "type": "cash",
+  "balance": "0",
+  "in_POS": false,
+  "isActive": true
+}
+```
+
+**GET `/restaurant/FinancialAccount`**: Get all accounts. This answer is directly in data.
+
+Response:
+
+```json
+[
+  {
+    "account": {
+      "id": "id…",
+      "name": "Visa machine",
+      "restaurantId": "r1…",
+      "branchId": "branchId…",
+      "isActive": true,
+      "imageUrl": null,
+      "balance": "0.00",
+      "in_POS": true,
+      "type": "card",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    },
+    "branch": "… the branch …",
+    "restaurant": "… the restaurant …"
+  }
+]
+```
+
+**GET `/restaurant/FinancialAccount/select`**: Get branches for select. This answer is directly in data.
+
+Response:
+
+```json
+[
+  {
+    "id": "id…",
+    "restaurantId": "r1…",
+    "name": "PM branch",
+    "nameAr": null,
+    "nameFr": null,
+    "address": "…",
+    "addressAr": null,
+    "addressFr": null,
+    "phoneNumber": null,
+    "zoneId": "…",
+    "deliveryRadiusKm": "0.00",
+    "lat": null,
+    "lng": null,
+    "status": "active",
+    "inactiveReason": null,
+    "cash_status": true,
+    "visa_status": true,
+    "modules": null,
+    "createdAt": "2026-12-14T08:00:00.000Z"
+  }
+]
+```
+
+**GET `/restaurant/FinancialAccount/:id`**: Get account by id. This answer is directly in data. Same answer as "Get all accounts".
+
+**PUT `/restaurant/FinancialAccount/:id`**: Update account. This answer is directly in data. Same answer as "Create card account".
+
+Request:
+
+```json
+{ "name": "Visa machine 1", "branchId": "branchId…", "type": "card" }
+```
+
+**PUT `/restaurant/FinancialAccount/status/:id`**: Change account status.
+
+Request:
+
+```json
+{ "isActive": true }
+```
+
+Response:
+
+```json
+{ "message": "Financial account status updated successfully" }
+```
+
+**POST `/restaurant/FinancialAccount/transfer`**: Transfer between accounts.
+
+Request:
+
+```json
+{
+  "fromAccountId": "cashAccountId…",
+  "toAccountId": "safeAccountId…",
+  "amount": "100.00",
+  "note": "Handover to the safe"
+}
+```
+
+Response:
+
+```json
+{
+  "transferId": "transferId…",
+  "amount": "100.00",
+  "from": { "id": "id…", "balance": "375.00" },
+  "to": { "id": "id…", "balance": "100.00" }
+}
+```
+
+**POST `/restaurant/FinancialAccount/:id/adjust`**: Adjust balance after a count.
+
+Request:
+
+```json
+{ "countedBalance": "395.00", "reason": "Counted the drawer" }
+```
+
+Response:
+
+```json
+{ "id": "id…", "previousBalance": "375.00", "balance": "395.00", "difference": "20.00" }
+```
+
+**GET `/restaurant/FinancialAccount/transactions`**: Get all movements. Filters: startDate, endDate, branchId, cashierId (POS), financialAccountId, type, page, limit. type is opening_balance, sale, refund, delivery_cash, cash_in, cash_out, expense, expense_reversal, transfer_in, transfer_out, adjustment or platform_payment.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "ft1…",
+      "restaurantId": "r1…",
+      "branchId": "b1…",
+      "cashierId": "c1…",
+      "financialAccountId": "fa1…",
+      "sessionId": "s19…",
+      "type": "sale",
+      "direction": "in",
+      "amount": "235.98",
+      "balanceAfter": "735.98",
+      "referenceType": "order",
+      "referenceId": "8c1e…",
+      "note": null,
+      "createdBy": "cm2…",
+      "createdAt": "2026-12-14T10:02:10.000Z",
+      "accountName": "Cash - Front counter",
+      "accountType": "cash",
+      "branchName": "Nasr City",
+      "cashierName": "Front counter",
+      "createdByName": "Ahmed"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**DELETE `/restaurant/FinancialAccount/:id`**: Delete account.
+
+Response:
+
+```json
+"… the database result …"
+```
+
+#### POS (cash points)
+
+**POST `/restaurant/cashiers`**: Create POS. Only name and branchid are required. Its cash account is made automatically. financialAccountId can be sent instead, to use an existing cash account that no other POS uses; then leave cash out. openingBalance is the old name of cash.
+
+Request:
+
+```json
+{
+  "name": "Front counter",
+  "ar_name": "كاشير المدخل",
+  "branchid": "branchId…",
+  "status": "active",
+  "cashier_active": true,
+  "cash": 500,
+  "financialAccountIds": [ "cardAccountId…" ]
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "name": "Front counter",
+  "financialAccountId": "financialAccou…",
+  "cash": 500,
+  "cashAccountId": "cashAccountId…",
+  "financialAccountIds": [ "financialAccou…", "financialAccou…" ]
+}
+```
+
+**GET `/restaurant/cashiers`**: Get all POS.
+
+Response:
+
+```json
+[
+  {
+    "cashiers": {
+      "id": "id…",
+      "restaurantid": "r1…",
+      "name": "Front counter",
+      "ar_name": "كاشير المدخل",
+      "status": "active",
+      "branchid": "branchid…",
+      "cashier_active": true,
+      "financialAccountId": "financialAccou…",
+      "cashierManId": null,
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    },
+    "FinancialAccounts": {
+      "id": "id…",
+      "name": "Cash - Front counter",
+      "restaurantId": "r1…",
+      "branchId": "branchId…",
+      "isActive": true,
+      "imageUrl": null,
+      "balance": "500.00",
+      "in_POS": true,
+      "type": "cash",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    },
+    "cash_enabled": true,
+    "cash": 500,
+    "cashAccountId": "cashAccountId…",
+    "financialAccountIds": [ "financialAccou…", "financialAccou…" ],
+    "cashier_man": null
+  }
+]
+```
+
+**GET `/restaurant/cashiers/active`**: Get active POS.
+
+Response:
+
+```json
+{
+  "allCashiers": [
+    {
+      "id": "id…",
+      "restaurantid": "r1…",
+      "name": "Front counter",
+      "ar_name": "كاشير المدخل",
+      "status": "active",
+      "branchid": "branchid…",
+      "cashier_active": true,
+      "financialAccountId": "financialAccou…",
+      "cashierManId": null,
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "activefinicialaccounts": [
+    {
+      "id": "id…",
+      "name": "Visa machine 1",
+      "restaurantId": "r1…",
+      "branchId": "branchId…",
+      "isActive": true,
+      "imageUrl": null,
+      "balance": "0.00",
+      "in_POS": true,
+      "type": "card",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ]
+}
+```
+
+**GET `/restaurant/cashiers/:id`**: Get POS by id.
+
+Response:
+
+```json
+{
+  "cashiers": {
+    "id": "id…",
+    "restaurantid": "r1…",
+    "name": "Front counter",
+    "ar_name": "كاشير المدخل",
+    "status": "active",
+    "branchid": "branchid…",
+    "cashier_active": true,
+    "financialAccountId": "financialAccou…",
+    "cashierManId": null,
+    "createdAt": "2026-12-14T08:00:00.000Z",
+    "updatedAt": "2026-12-14T08:00:00.000Z"
+  },
+  "FinancialAccounts": {
+    "id": "id…",
+    "name": "Cash - Front counter",
+    "restaurantId": "r1…",
+    "branchId": "branchId…",
+    "isActive": true,
+    "imageUrl": null,
+    "balance": "500.00",
+    "in_POS": true,
+    "type": "cash",
+    "createdAt": "2026-12-14T08:00:00.000Z",
+    "updatedAt": "2026-12-14T08:00:00.000Z"
+  },
+  "cash_enabled": true,
+  "cash": 500,
+  "cashAccountId": "cashAccountId…",
+  "financialAccountIds": [ "financialAccou…", "financialAccou…" ]
+}
+```
+
+**PUT `/restaurant/cashiers/:id`**: Update POS. This answer is directly in data.
+
+Request:
+
+```json
+{ "name": "Front counter 1", "financialAccountIds": [ "cardAccountId…" ] }
+```
+
+Response:
+
+```json
+{ "message": "Cashier updated successfully" }
+```
+
+**PUT `/restaurant/cashiers/:id/cash-status`**: Turn cash on or off.
+
+Request:
+
+```json
+{ "enabled": true }
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "financialAccountId": "financialAccou…",
+  "cash_enabled": true,
+  "balance": "500.00"
+}
+```
+
+**POST `/restaurant/cashiers/:id/cash-account`**: Give an old POS its own cash account. Only for a POS that shares a cash account.
+
+Request:
+
+```json
+{ "openingBalance": "0" }
+```
+
+Response:
+
+```json
+{ "id": "c1…", "financialAccountId": "fa1…", "balance": "0.00" }
+```
+
+**DELETE `/restaurant/cashiers/:id`**: Delete POS. Refused with POS_HAS_MOVEMENTS once it has cash movements.
+
+Response:
+
+```json
+{ "message": "Cashier deleted successfully" }
+```
+
+#### Cashier Men
+
+**POST `/restaurant/cashier-men`**: Create cashier. phone, password and branch_id are required. branchId and user_name work too. roles are the POS permissions. report_perimission (spelled this way in the API) is unactive, financial or all_reports. image is base64.
+
+Request:
+
+```json
+{
+  "name": "أحمد إبراهيم",
+  "phone": "01005550147",
+  "password": "••••••",
+  "branch_id": "branchId…",
+  "roles": [
+    "pos.drawer.cash_movement",
+    "pos.order.cancel",
+    "pos.order.refund",
+    "pos.order.void",
+    "pos.reports.view"
+  ],
+  "report_perimission": [ "financial" ],
+  "status": true,
+  "email": "ahmed@example.com",
+  "userName": "ahmed4821",
+  "my_id": null,
+  "image": null
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "branchId": "branchId…",
+  "my_id": null,
+  "name": "أحمد إبراهيم",
+  "userName": "ahmed4821",
+  "phone": "01005550147",
+  "email": null,
+  "image": null,
+  "roles": [
+    "pos.drawer.cash_movement",
+    "pos.order.cancel",
+    "pos.order.refund",
+    "pos.order.void",
+    "pos.reports.view"
+  ],
+  "report_perimission": [ "financial" ],
+  "status": true,
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**GET `/restaurant/cashier-men`**: Get all cashiers. Filters: search, branchId, my_id, status, page, limit, all=true.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "my_id": null,
+      "name": "أحمد إبراهيم",
+      "user_name": "ahmed4821",
+      "userName": "ahmed4821",
+      "phone": "01005550147",
+      "email": null,
+      "image": null,
+      "roles": [
+        "pos.drawer.cash_movement",
+        "pos.order.cancel",
+        "pos.order.refund",
+        "pos.order.void",
+        "pos.reports.view"
+      ],
+      "report_perimission": [ "financial" ],
+      "status": true,
+      "branch": { "id": "id…", "name": "PM branch" },
+      "cashier": null,
+      "map": null,
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/cashier-men/branches`**: Get branches and permissions.
+
+Response:
+
+```json
+{
+  "branches": [ { "id": "id…", "name": "PM branch" } ],
+  "report_perimission": [ "unactive", "financial", "all_reports" ]
+}
+```
+
+**GET `/restaurant/cashier-men/:id`**: Get cashier by id.
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "my_id": null,
+  "name": "أحمد إبراهيم",
+  "user_name": "ahmed4821",
+  "userName": "ahmed4821",
+  "phone": "01005550147",
+  "email": null,
+  "image": null,
+  "roles": [
+    "pos.drawer.cash_movement",
+    "pos.order.cancel",
+    "pos.order.refund",
+    "pos.order.void",
+    "pos.reports.view"
+  ],
+  "report_perimission": [ "financial" ],
+  "status": true,
+  "branch": { "id": "id…", "name": "PM branch" },
+  "map": null,
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**PUT `/restaurant/cashier-men/:id`**: Update cashier. Same answer as "Create cashier".
+
+Request:
+
+```json
+{
+  "name": "أحمد إبراهيم المعدل",
+  "roles": [
+    "pos.drawer.cash_movement",
+    "pos.order.cancel",
+    "pos.order.refund",
+    "pos.order.void",
+    "pos.reports.view"
+  ]
+}
+```
+
+**PATCH `/restaurant/cashier-men/:id/toggle-status`**: Toggle cashier status.
+
+Response:
+
+```json
+{ "id": "id…", "status": false }
+```
+
+**DELETE `/restaurant/cashier-men/:id`**: Delete cashier. Refused with CASHIER_HAS_SHIFTS once the cashier has worked a shift.
+
+Response:
+
+```json
+{ "message": "Cashier deleted successfully" }
+```
+
+#### Shifts
+
+**POST `/restaurant/shifts`**: Create shift. name, branchId, startTime and endTime are required. The answer has the older names from and to as well.
+
+Request:
+
+```json
+{
+  "name": "All day",
+  "nameAr": "طول اليوم",
+  "branchId": "branchId…",
+  "startTime": "00:00",
+  "endTime": "23:59",
+  "maxStartTime": 30,
+  "status": "active",
+  "nameFr": null
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "branchId": "branchId…",
+  "name": "All day",
+  "nameAr": "طول اليوم",
+  "nameFr": null,
+  "from": "00:00:00",
+  "to": "23:59:00",
+  "maxStartTime": 30,
+  "isTomorrow": false,
+  "status": "active",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "startTime": "00:00",
+  "endTime": "23:59",
+  "branch": { "id": "id…", "name": "PM branch", "nameAr": null, "nameFr": null }
+}
+```
+
+**GET `/restaurant/shifts`**: Get all shifts.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "restaurantId": "r1…",
+      "branchId": "branchId…",
+      "name": "All day",
+      "nameAr": "طول اليوم",
+      "nameFr": null,
+      "from": "00:00:00",
+      "to": "23:59:00",
+      "maxStartTime": 30,
+      "isTomorrow": false,
+      "status": "active",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z",
+      "startTime": "00:00",
+      "endTime": "23:59",
+      "branch": { "id": "id…", "name": "PM branch", "nameAr": null, "nameFr": null }
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/shifts/branch/:branch_id`**: Get shifts of a branch. Same answer as "Get all shifts".
+
+**GET `/restaurant/shifts/branches`**: Get branches.
+
+Response:
+
+```json
+[ { "id": "id…", "name": "PM branch" } ]
+```
+
+**GET `/restaurant/shifts/:id`**: Get shift by id. Same answer as "Create shift".
+
+**PUT `/restaurant/shifts/:id`**: Update shift. Same answer as "Create shift".
+
+Request:
+
+```json
+{ "maxStartTime": 60 }
+```
+
+**PATCH `/restaurant/shifts/:id/toggle-status`**: Toggle shift status.
+
+Response:
+
+```json
+{ "id": "id…", "status": "inactive" }
+```
+
+**DELETE `/restaurant/shifts/:id`**: Delete shift. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Shift deleted successfully" }
+```
+
+#### Modules (Dine In, Takeaway, Delivery)
+
+**GET `/restaurant/modules`**: Get modules.
+
+Response:
+
+```json
+[
+  {
+    "type": "delivery",
+    "name": "Delivery",
+    "status": "active",
+    "activeBranches": 1,
+    "totalBranches": 1
+  }
+]
+```
+
+**PUT `/restaurant/modules/:type`**: Change a module in one branch. Same answer as "Get modules".
+
+Request:
+
+```json
+{ "branchId": "branchId…", "status": "active" }
+```
+
+**PUT `/restaurant/modules/:type`**: Change a module in all branches. Same answer as "Get modules".
+
+Request:
+
+```json
+{ "allBranches": true, "status": "active" }
+```
+
+#### Platforms (Talabat...)
+
+**POST `/restaurant/group-modules`**: Create platform.
+
+Request:
+
+```json
+{
+  "groupName": "Talabat",
+  "percentageType": "increase",
+  "percentage": 15,
+  "due": true,
+  "status": "active",
+  "icon": "data:image/png;base64,…"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "groupName": "Talabat",
+  "percentageType": "increase",
+  "percentage": 15,
+  "icon": null,
+  "due": true,
+  "status": "active",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**GET `/restaurant/group-modules`**: Get all platforms. Filters: search, status, page, limit.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "restaurantId": "r1…",
+      "groupName": "Talabat",
+      "percentageType": "increase",
+      "percentage": 15,
+      "icon": null,
+      "due": true,
+      "status": "active",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/group-modules/:id`**: Get platform by id. Same answer as "Create platform".
+
+**PUT `/restaurant/group-modules/:id`**: Update platform. Same answer as "Create platform".
+
+Request:
+
+```json
+{ "percentage": 20 }
+```
+
+**GET `/restaurant/group-modules/:id/due`**: Get what the platform owes. Filters for the order list only: from, to, page, limit.
+
+Response:
+
+```json
+{
+  "data": {
+    "id": "gm1…",
+    "groupName": "Talabat",
+    "due": true,
+    "totalOrders": 48,
+    "totalAmount": "9600.00",
+    "totalPaid": "6000.00",
+    "totalRemaining": "3600.00",
+    "orders": [
+      {
+        "id": "8c1e…",
+        "orderNumber": "POS-8C1E40A1B2C3",
+        "branchId": "b1…",
+        "status": "completed",
+        "totalAmount": "218.50",
+        "createdAt": "2026-12-14T10:02:10.000Z",
+        "paymentStatus": "due"
+      }
+    ]
+  },
+  "pagination": { "page": 1, "limit": 20, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**POST `/restaurant/group-modules/:id/payments`**: Record a platform payment.
+
+Request:
+
+```json
+{
+  "amount": "100.00",
+  "financialAccountId": "cardAccountId…",
+  "reference": "TRX-88123",
+  "note": "Weekly payment"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "pay1…",
+  "amount": "100.30",
+  "financialAccountId": "fa4…",
+  "reference": "TRX-90112",
+  "totalOrders": 2,
+  "totalAmount": "300.30",
+  "totalPaid": "100.30",
+  "totalRemaining": "200.00"
+}
+```
+
+**DELETE `/restaurant/group-modules/:id`**: Delete platform. Refused with GROUP_MODULE_IN_USE once it has orders or payments. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Platform deleted successfully" }
+```
+
+#### Halls
+
+**POST `/restaurant/halls`**: Create hall.
+
+Request:
+
+```json
+{
+  "name": "Main Hall",
+  "nameAr": "الصالة الرئيسية",
+  "nameFr": "Salle Principale",
+  "branch_id": "branchId…",
+  "lat": "30.0444",
+  "lng": "31.2357",
+  "status": true
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "branchId": "branchId…",
+  "name": "Main Hall",
+  "nameAr": "الصالة الرئيسية",
+  "nameFr": "Salle Principale",
+  "lat": "30.0444",
+  "lng": "31.2357",
+  "status": true,
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "map": "https://maps.google.com/?q=30.0444,31.2357"
+}
+```
+
+**GET `/restaurant/halls`**: Get all halls. Filters: search, branchId, status, page, limit, all=true.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "name": "Main Hall",
+      "nameAr": "الصالة الرئيسية",
+      "nameFr": "Salle Principale",
+      "displayName": "Main Hall",
+      "lat": "30.0444",
+      "lng": "31.2357",
+      "map": "https://maps.google.com/?q=30.0444,31.2357",
+      "status": true,
+      "branch": { "id": "id…", "name": "PM branch" },
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "totalItems": 2, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/halls/branches`**: Get branches.
+
+Response:
+
+```json
+[ { "id": "id…", "name": "PM branch" } ]
+```
+
+**GET `/restaurant/halls/:id`**: Get hall by id.
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "name": "Main Hall",
+  "nameAr": "الصالة الرئيسية",
+  "nameFr": "Salle Principale",
+  "displayName": "Main Hall",
+  "lat": "30.0444",
+  "lng": "31.2357",
+  "map": "https://maps.google.com/?q=30.0444,31.2357",
+  "status": true,
+  "branch": { "id": "id…", "name": "PM branch" },
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**PUT `/restaurant/halls/:id`**: Update hall. Same answer as "Create hall".
+
+Request:
+
+```json
+{ "name": "VIP Hall", "nameAr": "صالة كبار الزوار" }
+```
+
+**PATCH `/restaurant/halls/:id/toggle-status`**: Toggle hall status.
+
+Response:
+
+```json
+{ "id": "id…", "status": false }
+```
+
+**DELETE `/restaurant/halls/:id`**: Delete hall. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Hall deleted successfully" }
+```
+
+#### Hall Tables
+
+**POST `/restaurant/hall-tables`**: Create table.
+
+Request:
+
+```json
+{ "tbl_number": "T-12", "capacity": 4, "hall_id": "hallId…", "status": true }
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "hallId": "hallId…",
+  "tblNumber": "T-12",
+  "capacity": 4,
+  "qr": "https://…/qr.png",
+  "occupied": false,
+  "status": true,
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**GET `/restaurant/hall-tables`**: Get all tables. Filters: search, hallId, status, occupied, page, limit, all=true.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "tbl_number": "T-12",
+      "capacity": 4,
+      "qr": "https://…/qr.png",
+      "occupied": false,
+      "status": true,
+      "hall": { "id": "id…", "name": "VIP Hall", "branch_id": "branch_id…" },
+      "map": "https://maps.google.com/?q=30.0444,31.2357",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "totalItems": 4, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/hall-tables/halls`**: Get halls.
+
+Response:
+
+```json
+[ { "id": "id…", "name": "VIP Hall" } ]
+```
+
+**GET `/restaurant/hall-tables/:id`**: Get table by id.
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "tbl_number": "T-12",
+  "capacity": 4,
+  "qr": "https://…/qr.png",
+  "occupied": false,
+  "status": true,
+  "hall": { "id": "id…", "name": "VIP Hall", "branch_id": "branch_id…" },
+  "map": "https://maps.google.com/?q=30.0444,31.2357",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**PUT `/restaurant/hall-tables/:id`**: Update table. Same answer as "Create table".
+
+Request:
+
+```json
+{ "tbl_number": "T-15", "capacity": 6 }
+```
+
+**PATCH `/restaurant/hall-tables/:id/toggle-status`**: Toggle table status.
+
+Response:
+
+```json
+{ "id": "id…", "status": false }
+```
+
+**PATCH `/restaurant/hall-tables/:id/toggle-occupied`**: Toggle table occupied. Refused while a POS order is open on the table.
+
+Response:
+
+```json
+{ "id": "id…", "occupied": true }
+```
+
+**DELETE `/restaurant/hall-tables/:id`**: Delete table. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Hall table deleted successfully" }
+```
+
+#### Captains
+
+**POST `/restaurant/captain-orders`**: Create captain.
+
+Request:
+
+```json
+{
+  "name": "محمد علي",
+  "user_name": "captain_01005550147",
+  "phone": "01005550147",
+  "password": "••••••",
+  "branch_id": "branchId…",
+  "hall_ids": [ "hallId…" ],
+  "status": true,
+  "image": null
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "branchId": "branchId…",
+  "name": "محمد علي",
+  "userName": "captain_karim",
+  "phone": "01005550147",
+  "image": null,
+  "hallIds": [ "hallIds…" ],
+  "status": true,
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "hall_ids": [ "hall_ids…" ],
+  "halls": [
+    {
+      "id": "id…",
+      "name": "VIP Hall",
+      "nameAr": "صالة كبار الزوار",
+      "nameFr": "Salle Principale"
+    }
+  ]
+}
+```
+
+**GET `/restaurant/captain-orders`**: Get all captains. Filters: search, branchId, status, page, limit, all=true.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "name": "محمد علي",
+      "user_name": "captain_karim",
+      "phone": "01005550147",
+      "image": null,
+      "hall_ids": [ "hall_ids…" ],
+      "status": true,
+      "branch": { "id": "id…", "name": "PM branch" },
+      "map": null,
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/captain-orders/branches`**: Get branches.
+
+Response:
+
+```json
+[ { "id": "id…", "name": "PM branch" } ]
+```
+
+**GET `/restaurant/captain-orders/halls`**: Get halls of a branch.
+
+Response:
+
+```json
+[
+  {
+    "id": "id…",
+    "branchId": "branchId…",
+    "name": "VIP Hall",
+    "nameAr": "صالة كبار الزوار",
+    "nameFr": "Salle Principale"
+  }
+]
+```
+
+**GET `/restaurant/captain-orders/:id/halls`**: Get captain's halls.
+
+Response:
+
+```json
+[
+  {
+    "id": "id…",
+    "name": "VIP Hall",
+    "nameAr": "صالة كبار الزوار",
+    "nameFr": "Salle Principale",
+    "status": true
+  }
+]
+```
+
+**GET `/restaurant/captain-orders/:id`**: Get captain by id.
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "name": "محمد علي",
+  "user_name": "captain_karim",
+  "phone": "01005550147",
+  "image": null,
+  "hallIds": [ "hallIds…" ],
+  "hall_ids": [ "hall_ids…" ],
+  "halls": [
+    {
+      "id": "id…",
+      "name": "VIP Hall",
+      "nameAr": "صالة كبار الزوار",
+      "nameFr": "Salle Principale",
+      "status": true
+    }
+  ],
+  "status": true,
+  "branch": { "id": "id…", "name": "PM branch" },
+  "map": null,
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**PUT `/restaurant/captain-orders/:id`**: Update captain.
+
+Request:
+
+```json
+{ "name": "محمد علي المعدل", "hall_ids": [ "hallId…" ] }
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "branchId": "branchId…",
+  "name": "محمد علي المعدل",
+  "userName": "captain_karim",
+  "phone": "01005550147",
+  "image": null,
+  "hallIds": [ "hallIds…" ],
+  "status": true,
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "hall_ids": [ "hall_ids…" ],
+  "halls": [
+    {
+      "id": "id…",
+      "name": "VIP Hall",
+      "nameAr": "صالة كبار الزوار",
+      "nameFr": "Salle Principale",
+      "status": true
+    }
+  ]
+}
+```
+
+**PATCH `/restaurant/captain-orders/:id/toggle-status`**: Toggle captain status.
+
+Response:
+
+```json
+{ "id": "id…", "status": false }
+```
+
+**DELETE `/restaurant/captain-orders/:id`**: Delete captain. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Captain order deleted successfully" }
+```
+
+#### Printers
+
+**POST `/restaurant/printers`**: Create printer. type is network or usb. ip and port are for network.
+
+Request:
+
+```json
+{
+  "name": "Kitchen printer",
+  "type": "network",
+  "ip": "192.168.1.50",
+  "port": 9100,
+  "branchId": "branchId…"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "branchId": "branchId…",
+  "name": "Kitchen printer",
+  "ip": "192.168.1.50",
+  "port": 9100,
+  "type": "network",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**GET `/restaurant/printers`**: Get all printers. Filters: search, branchId, type, page, limit, all=true.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "restaurantId": "r1…",
+      "branchId": "branchId…",
+      "name": "Kitchen printer",
+      "ip": "192.168.1.50",
+      "port": 9100,
+      "type": "network",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "total": 1, "pages": 1 }
+}
+```
+
+**GET `/restaurant/printers/:id`**: Get printer by id. Same answer as "Create printer".
+
+**PUT `/restaurant/printers/:id`**: Update printer. Same answer as "Create printer".
+
+Request:
+
+```json
+{ "name": "Kitchen printer 1" }
+```
+
+**DELETE `/restaurant/printers/:id`**: Delete printer. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Printer deleted successfully" }
+```
+
+#### Note Groups
+
+**POST `/pos/notes`**: Create note group.
+
+Request:
+
+```json
+{
+  "name": "Cooking",
+  "nameAr": "درجة السواء",
+  "status": "active",
+  "noteItems": [
+    { "name": "Well done", "nameAr": "مستوي جيدًا" },
+    { "name": "Medium", "nameAr": "وسط" }
+  ],
+  "nameFr": null
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "name": "Cooking",
+  "nameAr": "درجة السواء",
+  "nameFr": null,
+  "status": "active",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "items": [
+    {
+      "id": "id…",
+      "restaurantId": "r1…",
+      "group_note_id": "group_note_id…",
+      "name": "Well done",
+      "nameAr": "مستوي جيدًا",
+      "nameFr": null,
+      "status": "active"
+    }
+  ]
+}
+```
+
+**GET `/pos/notes`**: Get all note groups. Filters: search, status, page, limit.
+
+Response:
+
+```json
+{
+  "data": [ { "id": "id…", "name": "Cooking", "status": "active" } ],
+  "pagination": { "total": 1, "page": 1, "limit": 20, "totalPages": 1 }
+}
+```
+
+**GET `/pos/notes/:id`**: Get note group by id.
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "name": "Cooking",
+  "nameAr": "درجة السواء",
+  "nameFr": null,
+  "status": "active",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "items": [
+    {
+      "id": "id…",
+      "restaurantId": "r1…",
+      "group_note_id": "group_note_id…",
+      "name": "Well done",
+      "nameAr": "مستوي جيدًا",
+      "nameFr": null,
+      "status": "active",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "linkedFoodsCount": 0
+}
+```
+
+**PUT `/pos/notes/:id`**: Update note group.
+
+Request:
+
+```json
+{ "name": "Cooking level" }
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "name": "Cooking level",
+  "nameAr": "درجة السواء",
+  "nameFr": null,
+  "status": "active",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "items": [
+    {
+      "id": "id…",
+      "restaurantId": "r1…",
+      "group_note_id": "group_note_id…",
+      "name": "Well done",
+      "nameAr": "مستوي جيدًا",
+      "nameFr": null,
+      "status": "active",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ]
+}
+```
+
+**POST `/pos/notes/assign-food`**: Assign note group to a food.
+
+Request:
+
+```json
+{ "food_id": "foodId…", "note_group_id": "noteGroupId…" }
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "name": "Burger",
+  "nameAr": "",
+  "nameFr": "",
+  "group_note_id": "group_note_id…",
+  "noteGroup": {
+    "id": "id…",
+    "restaurantId": "r1…",
+    "name": "Cooking level",
+    "nameAr": "درجة السواء",
+    "nameFr": null,
+    "status": "active",
+    "createdAt": "2026-12-14T08:00:00.000Z",
+    "updatedAt": "2026-12-14T08:00:00.000Z",
+    "items": []
+  }
+}
+```
+
+**PATCH `/pos/notes/:id/toggle-status`**: Toggle note group status.
+
+Response:
+
+```json
+{ "id": "id…", "status": "inactive" }
+```
+
+**DELETE `/pos/notes/:id`**: Delete note group. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Note group deleted successfully" }
+```
+
+#### Note Items
+
+**POST `/pos/notes-items`**: Create note item.
+
+Request:
+
+```json
+{
+  "group_note_id": "noteGroupId…",
+  "name": "Rare",
+  "nameAr": "نصف سواء",
+  "status": "active",
+  "nameFr": null
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "group_note_id": "group_note_id…",
+  "name": "Rare",
+  "nameAr": "نصف سواء",
+  "nameFr": null,
+  "status": "active",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "group": {
+    "id": "id…",
+    "name": "Cooking level",
+    "nameAr": "درجة السواء",
+    "nameFr": null,
+    "status": "active"
+  }
+}
+```
+
+**GET `/pos/notes-items`**: Get all note items. Filters: group_note_id, search, status, lang, page, limit.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "name": "Well done",
+      "group_note_id": "group_note_id…",
+      "status": "active"
+    }
+  ],
+  "pagination": { "total": 3, "page": 1, "limit": 20, "totalPages": 1 }
+}
+```
+
+**GET `/pos/notes-items/group/:group_id`**: Get items of a group. Same answer as "Get all note items".
+
+**GET `/pos/notes-items/:id`**: Get note item by id. Same answer as "Create note item".
+
+**PUT `/pos/notes-items/:id`**: Update note item. Same answer as "Create note item".
+
+Request:
+
+```json
+{ "name": "Blue rare" }
+```
+
+**PATCH `/pos/notes-items/:id/toggle-status`**: Toggle note item status.
+
+Response:
+
+```json
+{ "id": "id…", "status": "inactive" }
+```
+
+**DELETE `/pos/notes-items/:id`**: Delete note item. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Note item deleted successfully" }
+```
+
+#### Food Offers
+
+**GET `/pos/offers/available-foods`**: Get foods without an offer.
+
+Response:
+
+```json
+{
+  "data": [ { "foodId": "foodId…", "id": "id…", "name": "Burger", "price": "90.00", "image": "…" } ],
+  "pagination": { "page": 1, "limit": 20, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**POST `/pos/offers`**: Create offer. offer_days are English day names. Times are Cairo time. This answer is directly in data.
+
+Request:
+
+```json
+{
+  "foodId": "foodId…",
+  "offer_price": 75,
+  "offer_days": [ "friday", "saturday" ],
+  "offer_start": "12:00",
+  "offer_end": "18:00"
+}
+```
+
+Response:
+
+```json
+{
+  "message": "Offer created successfully",
+  "foodId": "foodId…",
+  "id": "id…",
+  "name": "Burger",
+  "offer_price": "75",
+  "offer_days": [ "friday", "saturday" ],
+  "offer_start": "12:00",
+  "offer_end": "18:00"
+}
+```
+
+**GET `/pos/offers`**: Get all offers. Filters: search, lang, page, limit, all=true.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "foodId": "foodId…",
+      "id": "id…",
+      "name": "Burger",
+      "offer_price": "75.00",
+      "offer_days": [ "friday", "saturday" ],
+      "offer_start": "12:00:00",
+      "offer_end": "18:00:00"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**GET `/pos/offers/:foodId`**: Get offer by food. This answer is directly in data.
+
+Response:
+
+```json
+{
+  "foodId": "foodId…",
+  "id": "id…",
+  "name": "Burger",
+  "offer_price": "75.00",
+  "offer_days": [ "friday", "saturday" ],
+  "offer_start": "12:00:00",
+  "offer_end": "18:00:00"
+}
+```
+
+**PUT `/pos/offers/:foodId`**: Update offer. This answer is directly in data. Same answer as "Create offer".
+
+Request:
+
+```json
+{
+  "offer_price": 70,
+  "offer_days": [ "friday" ],
+  "offer_start": "12:00",
+  "offer_end": "20:00"
+}
+```
+
+**DELETE `/pos/offers/:foodId`**: Delete offer. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Food offer removed successfully", "foodId": "foodId…" }
+```
+
+#### Bundles
+
+**POST `/restaurant/bundles`**: Create bundle. module is any of pos, web, app. Each food can also have variations [{ variationId, optionIds }] and addonIds.
+
+Request:
+
+```json
+{
+  "name": "Family box",
+  "nameAr": "بوكس العائلة",
+  "startDate": "2026-12-01",
+  "endDate": "2027-12-31",
+  "price": 250,
+  "module": [ "pos" ],
+  "branchIds": [ "branchId…" ],
+  "foods": [ { "foodId": "foodId…", "quantity": 2 } ],
+  "status": "active",
+  "nameFr": null,
+  "image": null
+}
+```
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantId": "r1…",
+  "name": "Family box",
+  "nameAr": "بوكس العائلة",
+  "nameFr": null,
+  "image": null,
+  "startDate": "2026-12-14T08:00:00.000Z",
+  "endDate": "2026-12-14T08:00:00.000Z",
+  "price": "250.00",
+  "foodIds": [ "foodIds…" ],
+  "branchIds": [ "branchIds…" ],
+  "module": [ "pos" ],
+  "status": "active",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "branches": [ { "id": "id…", "name": "PM branch", "nameAr": null, "nameFr": null } ],
+  "foods": [
+    {
+      "id": "id…",
+      "foodId": "foodId…",
+      "name": "Burger",
+      "nameAr": null,
+      "nameFr": null,
+      "price": "90.00",
+      "image": "…",
+      "quantity": 2,
+      "variations": [],
+      "addons": [],
+      "addonIds": []
+    }
+  ]
+}
+```
+
+**GET `/restaurant/bundles`**: Get all bundles.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "image": null,
+      "startDate": "2026-12-14T08:00:00.000Z",
+      "endDate": "2026-12-14T08:00:00.000Z",
+      "price": "250.00",
+      "module": [ "pos" ],
+      "status": "active",
+      "name": "Family box"
+    }
+  ],
+  "pagination": { "page": 1, "limit": 10, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/bundles/branches`**: Get branches.
+
+Response:
+
+```json
+[ { "id": "id…", "name": "PM branch" } ]
+```
+
+**GET `/restaurant/bundles/foods`**: Get foods.
+
+Response:
+
+```json
+{
+  "data": [
+    {
+      "id": "id…",
+      "name": "Burger",
+      "nameAr": "",
+      "nameFr": "",
+      "price": "90.00",
+      "image": "…",
+      "variations": [],
+      "addons": []
+    }
+  ],
+  "pagination": { "page": 1, "limit": 1, "totalItems": 1, "totalPages": 1 }
+}
+```
+
+**GET `/restaurant/bundles/:id`**: Get bundle by id. Same answer as "Create bundle".
+
+**GET `/restaurant/bundles/:id/branches`**: Get bundle branches.
+
+Response:
+
+```json
+[ { "id": "id…", "name": "PM branch" } ]
+```
+
+**GET `/restaurant/bundles/:id/foods`**: Get bundle foods.
+
+Response:
+
+```json
+[
+  {
+    "id": "id…",
+    "foodId": "foodId…",
+    "name": "Burger",
+    "nameAr": null,
+    "nameFr": null,
+    "price": "90.00",
+    "image": "…",
+    "quantity": 2,
+    "variations": [],
+    "addons": [],
+    "addonIds": []
+  }
+]
+```
+
+**PUT `/restaurant/bundles/:id`**: Update bundle. Same answer as "Create bundle".
+
+Request:
+
+```json
+{ "price": 240 }
+```
+
+**PATCH `/restaurant/bundles/:id/toggle-status`**: Toggle bundle status.
+
+Response:
+
+```json
+{ "id": "id…", "status": "inactive" }
+```
+
+**DELETE `/restaurant/bundles/:id`**: Delete bundle. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Bundle deleted successfully" }
+```
+
+#### Expense Categories
+
+**POST `/restaurant/expense-categories`**: Create expense category. This answer is directly in data.
+
+Request:
+
+```json
+{ "name": "Cleaning", "arName": "نظافة" }
+```
+
+Response:
+
+```json
+{ "message": "Expense category created successfully" }
+```
+
+**GET `/restaurant/expense-categories`**: Get all expense categories.
+
+Response:
+
+```json
+[
+  {
+    "id": "id…",
+    "restaurantid": "r1…",
+    "name": "Cleaning",
+    "arName": "نظافة",
+    "createdAt": "2026-12-14T08:00:00.000Z",
+    "updatedAt": "2026-12-14T08:00:00.000Z"
+  }
+]
+```
+
+**GET `/restaurant/expense-categories/:id`**: Get expense category by id.
+
+Response:
+
+```json
+{
+  "id": "id…",
+  "restaurantid": "r1…",
+  "name": "Cleaning",
+  "arName": "نظافة",
+  "createdAt": "2026-12-14T08:00:00.000Z",
+  "updatedAt": "2026-12-14T08:00:00.000Z"
+}
+```
+
+**PUT `/restaurant/expense-categories/:id`**: Update expense category. This answer is directly in data.
+
+Request:
+
+```json
+{ "name": "Cleaning supplies", "arName": "أدوات نظافة" }
+```
+
+Response:
+
+```json
+{ "message": "Expense category updated successfully" }
+```
+
+**DELETE `/restaurant/expense-categories/:id`**: Delete expense category. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Expense category deleted successfully" }
+```
+
+#### Expenses
+
+**POST `/restaurant/expenses`**: Create expense. This answer is directly in data.
+
+Request:
+
+```json
+{
+  "name": "Tissues",
+  "amount": "20.00",
+  "categoryId": "expenseCategoryId…",
+  "cashierId": "cashPointId…",
+  "financialAccountId": "cashAccountId…",
+  "note": "For the hall",
+  "shiftId": null
+}
+```
+
+Response:
+
+```json
+{ "message": "Expense created successfully" }
+```
+
+**GET `/restaurant/expenses/select`**: Get categories and accounts for select.
+
+Response:
+
+```json
+{
+  "expensecategories": [
+    {
+      "id": "id…",
+      "restaurantid": "r1…",
+      "name": "Cleaning supplies",
+      "arName": "أدوات نظافة",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ],
+  "financialAccounts": [
+    {
+      "id": "id…",
+      "name": "Visa machine 1",
+      "restaurantId": "r1…",
+      "branchId": "branchId…",
+      "isActive": true,
+      "imageUrl": null,
+      "balance": "0.00",
+      "in_POS": true,
+      "type": "card",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  ]
+}
+```
+
+**GET `/restaurant/expenses`**: Get all expenses.
+
+Response:
+
+```json
+[
+  {
+    "expensses": {
+      "id": "id…",
+      "restrauntid": "r1…",
+      "name": "Tissues",
+      "amount": "20.00",
+      "categoryId": "categoryId…",
+      "shiftId": null,
+      "cashierId": "cashierId…",
+      "cashiermanId": "cashiermanId…",
+      "note": "For the hall",
+      "financialAccountId": "financialAccou…",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    },
+    "FinancialAccounts": {
+      "id": "id…",
+      "name": "Cash - Front counter",
+      "restaurantId": "r1…",
+      "branchId": "branchId…",
+      "isActive": true,
+      "imageUrl": null,
+      "balance": "480.00",
+      "in_POS": true,
+      "type": "cash",
+      "createdAt": "2026-12-14T08:00:00.000Z",
+      "updatedAt": "2026-12-14T08:00:00.000Z"
+    }
+  }
+]
+```
+
+**GET `/restaurant/expenses/:id`**: Get expense by id.
+
+Response:
+
+```json
+{
+  "expensses": {
+    "id": "id…",
+    "restrauntid": "r1…",
+    "name": "Tissues",
+    "amount": "20.00",
+    "categoryId": "categoryId…",
+    "shiftId": null,
+    "cashierId": "cashierId…",
+    "cashiermanId": "cashiermanId…",
+    "note": "For the hall",
+    "financialAccountId": "financialAccou…",
+    "createdAt": "2026-12-14T08:00:00.000Z",
+    "updatedAt": "2026-12-14T08:00:00.000Z"
+  },
+  "FinancialAccounts": {
+    "id": "id…",
+    "name": "Cash - Front counter",
+    "restaurantId": "r1…",
+    "branchId": "branchId…",
+    "isActive": true,
+    "imageUrl": null,
+    "balance": "480.00",
+    "in_POS": true,
+    "type": "cash",
+    "createdAt": "2026-12-14T08:00:00.000Z",
+    "updatedAt": "2026-12-14T08:00:00.000Z"
+  }
+}
+```
+
+**PUT `/restaurant/expenses/:id`**: Update expense. This answer is directly in data.
+
+Request:
+
+```json
+{
+  "name": "Tissues",
+  "amount": "25.00",
+  "categoryId": "expenseCategoryId…",
+  "cashierId": "cashPointId…",
+  "financialAccountId": "cashAccountId…"
+}
+```
+
+Response:
+
+```json
+{ "message": "Expense updated successfully" }
+```
+
+**DELETE `/restaurant/expenses/:id`**: Delete expense. This answer is directly in data.
+
+Response:
+
+```json
+{ "message": "Expense deleted successfully" }
+```
+
+#### Cash Report
+
+**GET `/restaurant/report/cash`**: Cash by restaurant, branch, POS and account. Filters: startDate, endDate, branchId, cashierId (POS).
+
+Response:
+
+```json
+{
+  "restaurant": { "id": "r1…", "name": "PM" },
+  "period": { "startDate": null, "endDate": null },
+  "balances": { "cash": "475.00", "nonCash": "0.00", "unclassified": "0.00", "total": "475.00" },
+  "cashMovements": {
+    "opening": "500.00",
+    "in": "0.00",
+    "out": "25.00",
+    "transfersIn": "0.00",
+    "transfersOut": "0.00",
+    "adjustments": "0.00",
+    "net": "475.00"
+  },
+  "branches": [
+    {
+      "id": "id…",
+      "name": "PM branch",
+      "balances": { "cash": "475.00", "nonCash": "0.00", "unclassified": "0.00", "total": "475.00" },
+      "cashMovements": {
+        "opening": "500.00",
+        "in": "0.00",
+        "out": "25.00",
+        "transfersIn": "0.00",
+        "transfersOut": "0.00",
+        "adjustments": "0.00",
+        "net": "475.00"
+      },
+      "pos": [
+        {
+          "id": "id…",
+          "name": "Front counter 1",
+          "status": "active",
+          "cash": {
+            "accountId": "accountId…",
+            "accountName": "Cash - Front counter",
+            "cash_enabled": true,
+            "isShared": false,
+            "balance": "475.00",
+            "movements": {
+              "opening": "500.00",
+              "in": "0.00",
+              "out": "25.00",
+              "transfersIn": "0.00",
+              "transfersOut": "0.00",
+              "adjustments": "0.00",
+              "net": "475.00"
+            }
+          },
+          "otherAccounts": []
+        }
+      ],
+      "branchAccounts": [
+        {
+          "id": "id…",
+          "name": "Visa machine 1",
+          "type": "card",
+          "isActive": true,
+          "balance": "0.00",
+          "movements": {
+            "opening": "0.00",
+            "in": "0.00",
+            "out": "0.00",
+            "transfersIn": "0.00",
+            "transfersOut": "0.00",
+            "adjustments": "0.00",
+            "net": "0.00"
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+**GET `/restaurant/report/pos`**: POS sales by branch, POS, cashier and day. Filters: startDate, endDate, branchId, cashierId (POS), cashierManId, shiftId. Default: today. At most 366 days.
+
+Response:
+
+```json
+{
+  "startDate": "2026-12-24",
+  "endDate": "2026-12-24",
+  "from": "2026-12-14T08:00:00.000Z",
+  "to": "2026-12-14T08:00:00.000Z",
+  "sessions": 0,
+  "openSessions": 0,
+  "openingDifference": "0.00",
+  "expectedCash": "0.00",
+  "countedCash": "0.00",
+  "cashDifference": "0.00",
+  "sales": {
+    "count": 0,
+    "gross": "0.00",
+    "refunded": "0.00",
+    "net": "0.00",
+    "discounts": "0.00",
+    "tax": "0.00",
+    "includedTax": "0.00",
+    "deliveryFees": "0.00",
+    "platformDue": "0.00"
+  },
+  "byOrderType": [
+    {
+      "orderType": "takeaway",
+      "count": 3,
+      "gross": "105.34",
+      "refunded": "25.08",
+      "net": "80.26"
+    }
+  ],
+  "byPlatform": [
+    {
+      "groupModuleId": "gm1…",
+      "name": "Talabat",
+      "count": 1,
+      "gross": "30.10",
+      "refunded": "0.00",
+      "net": "30.10",
+      "due": "30.10"
+    }
+  ],
+  "byFinancialAccount": [
+    {
+      "id": "fa1…",
+      "name": "Cash - Front counter",
+      "type": "cash",
+      "payments": 3,
+      "received": "100.16",
+      "refunded": "25.08",
+      "net": "75.08"
+    }
+  ],
+  "refunds": { "count": 0, "amount": "0.00" },
+  "voids": { "count": 0, "amount": "0.00" },
+  "cancelled": { "count": 0, "amount": "0.00" },
+  "openTables": { "count": 0, "amount": "0.00" },
+  "uncollectedDelivery": { "orders": 0, "amount": "0.00" },
+  "byBranch": [],
+  "byCashPoint": [],
+  "byCashier": [],
+  "byDay": []
+}
+```
+
 ## PART 3: POS ENDPOINTS (`/api/pos`)
 
 **Built:** Auth, bootstrap, menu, shift, sessions, takeaway, delivery and dine-in from start to end: customers, carts, checkout, tables, kitchen rounds, voids, split bills, payments, drivers, cash collection, cancel, refund, print and reports. Each endpoint below that is still marked new is not built: manual discount.
@@ -199,7 +2548,8 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
 ```json
 {
   "id": "ct1…",
-  "label": "H-07",
+  "label": null,
+  "holdLabel": null,
   "version": 1,
   "status": "active",
   "orderType": "takeaway",
@@ -208,16 +2558,20 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
   "addressId": null,
   "address": null,
   "couponCode": "WELCOME10",
+  "orderId": null,
   "items": [
     {
       "id": "ci1…",
       "foodId": "f2a9…",
       "name": "Chicken shawarma",
       "quantity": 2,
+      "weight": null,
       "unitPrice": "115.00",
       "lineTotal": "230.00",
+      "available": true,
       "variations": [ { "variationId": "v1…", "optionIds": [ "o3…" ] } ],
       "addons": [ { "addonId": "ad7…", "quantity": 1 } ],
+      "noteItemIds": [ "n4…" ],
       "note": "No onion"
     }
   ],
@@ -228,17 +2582,19 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
   "taxAmount": "28.98",
   "includedTaxAmount": "0.00",
   "totalAmount": "235.98",
-  "expiresAt": "2026-12-14T22:00:00Z",
+  "expiresAt": null,
   "updatedAt": "2026-12-14T10:03:40Z"
 }
 ```
+
+With a customer and an address, `customer` is `{ "id", "name", "phone" }` and `address` has the same fields as in section 3.5: `id`, `title`, `street`, `number`, `floor`, `apartment`, `landmark`, `lat`, `lng`, `zoneId`.
 
 **Order object**
 
 ```json
 {
   "id": "8c1e…",
-  "orderNumber": "A-041",
+  "orderNumber": "POS-8C1E40A1B2C3",
   "dailyOrderNumber": 41,
   "orderType": "takeaway",
   "orderSource": "pos",
@@ -247,7 +2603,7 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
   "sessionId": "s19…",
   "cashierManId": "cm2…",
   "groupModuleId": null,
-  "customer": { "id": "u77…", "name": "Mona Adel", "phone": "0100 555 0123" },
+  "customer": { "id": "u77…", "name": "Mona Adel", "phone": "01005550123" },
   "delivery": null,
   "dineIn": null,
   "items": [
@@ -256,13 +2612,20 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
       "foodId": "f2a9…",
       "name": "Chicken shawarma",
       "quantity": 2,
+      "weight": null,
+      "weightUnit": null,
       "unitPrice": "115.00",
       "lineTotal": "230.00",
-      "round": 1,
-      "sentAt": "2026-12-14T10:02:11Z",
-      "voidedQuantity": 0
+      "variations": [ { "variationId": "v1…", "name": "Size", "optionId": "o3…", "option": "Large" } ],
+      "addons": [ { "addonId": "ad7…", "name": "Extra garlic", "quantity": 1 } ],
+      "note": "No onion, well done",
+      "round": null,
+      "sentAt": null,
+      "voidedQuantity": 0,
+      "refundedQuantity": 0
     }
   ],
+  "couponCode": null,
   "subtotal": "230.00",
   "discountAmount": "23.00",
   "serviceCharge": "0.00",
@@ -271,6 +2634,7 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
   "includedTaxAmount": "0.00",
   "totalAmount": "235.98",
   "paidAmount": "235.98",
+  "refundedAmount": "0.00",
   "balance": "0.00",
   "payments": [
     {
@@ -280,10 +2644,127 @@ In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel
       "type": "cash",
       "amount": "235.98",
       "tendered": "250.00",
-      "change": "14.02"
+      "change": "14.02",
+      "reference": null,
+      "checkId": null
     }
   ],
+  "note": null,
+  "cancelReason": null,
   "createdAt": "2026-12-14T10:02:10Z"
+}
+```
+
+`customer`, `delivery` and `dineIn` are `null` when they don't apply. In a delivery order:
+
+```json
+{
+  "delivery": {
+    "addressId": "ad1…",
+    "address": {
+      "id": "ad1…",
+      "title": "Home",
+      "street": "Abbas El Akkad",
+      "number": "12",
+      "floor": "3",
+      "apartment": null,
+      "landmark": null,
+      "lat": 30.06,
+      "lng": 31.34,
+      "zoneId": "z4…",
+      "building": "12",
+      "location": null,
+      "fulladdress": null,
+      "phone": "01005550123",
+      "addressZoneId": "z4…",
+      "restaurantZoneId": "z1…",
+      "addressZoneName": "Nasr City",
+      "addressZoneNameAr": "مدينة نصر"
+    },
+    "driver": { "id": "dm3…", "name": "Hassan", "phone": "01115550199" },
+    "shippingStatus": "assigned",
+    "isCashCollected": false,
+    "cashCollectedAt": null
+  }
+}
+```
+
+In a dine-in order (`checks` is empty until the bill is split):
+
+```json
+{
+  "dineIn": {
+    "table": { "id": "t5…", "number": "T5", "hallId": "h1…", "hallName": "Main hall" },
+    "guests": 3,
+    "captain": { "id": "cp1…", "name": "Karim" },
+    "mergedIntoId": null,
+    "checks": [
+      {
+        "id": "ck1…",
+        "number": 1,
+        "label": "Check 1",
+        "total": "128.80",
+        "balance": "128.80",
+        "status": "unpaid",
+        "paidAt": null,
+        "items": [ { "orderItemId": "oi1…", "quantity": 1 } ]
+      }
+    ]
+  }
+}
+```
+
+**Sales fields** (session summary and close, shift close, logout, day report)
+
+```json
+{
+  "sales": {
+    "count": 5,
+    "gross": "333.34",
+    "refunded": "25.08",
+    "net": "308.26",
+    "discounts": "0.00",
+    "tax": "40.94",
+    "includedTax": "0.00",
+    "deliveryFees": "0.00",
+    "platformDue": "30.10"
+  },
+  "byOrderType": [
+    {
+      "orderType": "takeaway",
+      "count": 3,
+      "gross": "105.34",
+      "refunded": "25.08",
+      "net": "80.26"
+    }
+  ],
+  "byPlatform": [
+    {
+      "groupModuleId": "gm1…",
+      "name": "Talabat",
+      "count": 1,
+      "gross": "30.10",
+      "refunded": "0.00",
+      "net": "30.10",
+      "due": "30.10"
+    }
+  ],
+  "byFinancialAccount": [
+    {
+      "id": "fa1…",
+      "name": "Cash - Front counter",
+      "type": "cash",
+      "payments": 3,
+      "received": "100.16",
+      "refunded": "25.08",
+      "net": "75.08"
+    }
+  ],
+  "refunds": { "count": 2, "amount": "50.16" },
+  "voids": { "count": 1, "amount": "100.00" },
+  "cancelled": { "count": 1, "amount": "25.08" },
+  "openTables": { "count": 1, "amount": "114.00" },
+  "uncollectedDelivery": { "orders": 1, "amount": "260.00" }
 }
 ```
 
@@ -293,7 +2774,7 @@ Cashiers log in with one identifier: phone, userName or email. Login does not st
 
 #### POST `/auth/login`
 
-**Log in.** identifier is the phone, the userName or the email; each belongs to one cashier only, across all restaurants. This does not start a shift. shift is null when the cashier has none open; otherwise it is the open shift, and the app continues it.
+**Log in.** identifier is the phone, the userName or the email; each belongs to one cashier only, across all restaurants. fcmToken is optional. This answer is directly in data, not in data.data. This does not start a shift. shift is null when the cashier has none open; otherwise it is the open shift, and the app continues it.
 
 Request:
 
@@ -301,7 +2782,7 @@ Request:
 { "identifier": "ahmed4821", "password": "••••••", "fcmToken": "fcm…" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -310,12 +2791,14 @@ Response `data`:
     "id": "cm2…",
     "name": "Ahmed",
     "userName": "ahmed4821",
-    "phone": "0100 555 0147",
+    "phone": "01005550147",
+    "email": "ahmed@example.com",
+    "image": null,
     "type": "cashier",
     "permissions": [ "pos.order.void" ]
   },
   "restaurant": { "restaurantId": "r1…", "name": "Keeto Grill" },
-  "branch": { "branchId": "b1…", "name": "Nasr City", "nameAr": "مدينة نصر" },
+  "branch": { "branchId": "b1…", "name": "Nasr City", "nameAr": "مدينة نصر", "nameFr": null },
   "shift": null
 }
 ```
@@ -324,9 +2807,9 @@ Errors: 401 Invalid Credentials, 401 account or restaurant inactive.
 
 #### GET `/auth/profile`
 
-**Current user, shift and open sessions.** Used on app start to restore the screen. When shift.timeEnded is true, show the close or continue dialog: it covers a cashier who was offline when the socket event was sent.
+**Current user, shift and open sessions.** Used on app start to restore the screen. shift is null when none was started. When shift.timeEnded is true, show the close or continue dialog: it covers a cashier who was offline when the socket event was sent.
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -336,11 +2819,12 @@ Response `data`:
     "userName": "ahmed4821",
     "phone": "01005550147",
     "email": "ahmed@example.com",
+    "image": null,
     "type": "cashier",
-    "permissions": [ "…" ]
+    "permissions": [ "pos.order.void" ]
   },
   "restaurant": { "restaurantId": "r1…", "name": "Keeto Grill" },
-  "branch": { "branchId": "b1…", "name": "Nasr City" },
+  "branch": { "branchId": "b1…", "name": "Nasr City", "nameAr": "مدينة نصر", "nameFr": null },
   "shift": {
     "cashierShiftId": "cs8…",
     "shiftId": "sh1…",
@@ -372,39 +2856,59 @@ Response `data`:
 
 **Log out and close the shift.** Closes the shift if one is open, with the same rules and totals as /shifts/close, and removes the FCM token. The app must delete its token. If no shift was started, shift is null. The closed shift comes with its sales, in the same fields as the day report, and a slip to print.
 
-Response `data`:
+Response:
 
 ```json
 {
   "shift": {
     "cashierShiftId": "cs8…",
+    "shiftId": "sh1…",
     "name": "Morning",
     "status": "closed",
+    "startedAt": "2026-12-14T06:00:00Z",
+    "expectedEndAt": "2026-12-14T14:00:00Z",
     "endedAt": "2026-12-14T14:10:00Z",
+    "timeEnded": true,
+    "continued": true,
     "overtimeMinutes": 10,
+    "branchId": "b1…",
     "sessionsCount": 2,
     "cashDifference": "-15.00",
-    "sales": { "count": 5, "net": "308.26", "…": "same fields as the day report" },
-    "printJobs": [ { "type": "shift_report", "copies": 1, "printerId": null } ]
+    "printJobs": [
+      {
+        "printerId": null,
+        "type": "shift_report",
+        "copies": 1,
+        "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+      }
+    ]
   }
 }
 ```
+
+Plus all the **Sales fields** (section 3.0), inside `shift`.
 
 Errors: `409 SESSION_STILL_OPEN`.
 
 ### 3.2 Bootstrap
 
-Branch setup and menu. The backend caches both, so these calls are fast and the app keeps no copy.
+Branch setup and menu. The menu is cached on the server, and bootstrap is read fresh on every call.
 
 #### GET `/bootstrap`
 
-**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart tells whether a shift can be started now. Currency, tax and service charge, printers, cancel reasons and notes are added with orders.
+**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart is true for the shift that starts if the cashier begins now, at most one. It is for display: the cashier does not choose. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
 
-Response `data`:
+Response:
 
 ```json
 {
-  "branch": { "id": "b1…", "name": "Nasr City", "timezone": "Africa/Cairo" },
+  "branch": {
+    "id": "b1…",
+    "name": "Nasr City",
+    "nameAr": "مدينة نصر",
+    "nameFr": null,
+    "timezone": "Africa/Cairo"
+  },
   "settings": {
     "orderTypes": {
       "takeaway": { "enabled": true },
@@ -416,6 +2920,7 @@ Response `data`:
     {
       "id": "c1…",
       "name": "Front counter",
+      "nameAr": "كاشير المدخل",
       "financialAccountIds": [ "fa1…", "fa2…", "fa3…" ],
       "inUse": false
     }
@@ -445,6 +2950,8 @@ Response `data`:
     {
       "id": "sh1…",
       "name": "Morning",
+      "nameAr": "صباحي",
+      "nameFr": null,
       "startTime": "08:00",
       "endTime": "16:00",
       "maxStartTime": 30,
@@ -456,7 +2963,7 @@ Response `data`:
 
 #### GET `/menu`
 
-**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. finalPrice is price after the running offer or product discount. image is the full link of the picture. version is a fingerprint of this answer: it changes only when something in the menu changes (price, name, image, availability). Save it with the menu for the same orderType, groupModuleId and lang; if a reload returns the same version, there is no need to redraw or save the menu again. For products sold by weight, send weight in weightUnit. The menu.updated event is not built yet, so reload the menu at shift start and on a refresh button.
+**Load POS menu.** Products marked pos or all, with POS prices, variations, add-ons, offers and availability. Pass groupModuleId to get the platform prices. finalPrice is price after the running offer or product discount. offer is null when no offer runs now. image is the full link of the picture. version is a fingerprint of this answer: it changes only when something in the menu changes (price, name, image, availability). Save it with the menu for the same orderType, groupModuleId and lang; if a reload returns the same version, there is no need to redraw or save the menu again. For products sold by weight, send weight in weightUnit. The server keeps the menu in Redis and builds it again after any change from the admin panel or the SuperAdmin, and when an offer starts or ends. The cart always takes its prices from the database. The menu.updated event is not built yet, so reload the menu at shift start and on a refresh button.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -464,7 +2971,7 @@ Response `data`:
 | `groupModuleId` | uuid | Optional. Prices for this platform |
 | `lang` | ar\|en\|fr | Optional, else Accept-Language |
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -485,7 +2992,7 @@ Response `data`:
       "name": "Chicken shawarma",
       "image": "https://…/foods/shawarma.webp",
       "price": "95.00",
-      "finalPrice": "95.00",
+      "finalPrice": "80.00",
       "soldBy": "unit",
       "weightUnit": null,
       "allowCustomWeight": false,
@@ -507,7 +3014,7 @@ Response `data`:
               "priceMode": "fixed",
               "weightValue": null,
               "isDefault": false,
-              "addons": []
+              "addons": [ { "id": "ad8…", "name": "Dip", "price": "6.00", "required": false } ]
             }
           ]
         }
@@ -515,7 +3022,7 @@ Response `data`:
       "addons": [ { "id": "ad7…", "name": "Extra garlic", "price": "10.00" } ],
       "noteGroupIds": [ "ng1…" ],
       "noteItems": [ { "id": "n4…", "name": "Well done" } ],
-      "offer": null
+      "offer": { "price": "80.00", "startTime": "12:00:00", "endTime": "18:00:00" }
     }
   ]
 }
@@ -527,15 +3034,15 @@ Many cashiers can work the same shift. Each one starts it for themselves, has th
 
 #### POST `/shifts/start`
 
-**Start the shift and open the first session.** The cashier chooses one of the shifts from bootstrap. Allowed from maxStartTime minutes before startTime, until endTime. Starting early does not change the end time. It also opens the drawer session in the same call. cashPointId can be left out when the branch has only one active POS. openingCash is the counted cash; left out, it is the cash the POS holds now. If the session can not open, the shift does not start.
+**Start the shift and open the first session.** The cashier does not choose the shift: the server picks the active shift of the branch whose time is now, from maxStartTime minutes before startTime until endTime. If two fit, the one that starts later wins: with maxStartTime 30, a cashier who begins at 15:45 gets the 16:00 shift, not the one ending at 16:00. Starting early does not change the end time. It also opens the drawer session in the same call. cashPointId can be left out when the branch has only one active POS. openingCash is the counted cash; left out, it is the cash the POS holds now. If the session can not open, the shift does not start.
 
 Request:
 
 ```json
-{ "shiftId": "sh1…", "cashPointId": "c1…", "openingCash": "500.00" }
+{ "cashPointId": "c1…", "openingCash": "500.00" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -563,13 +3070,13 @@ Response `data`:
 }
 ```
 
-Errors: `403 SHIFT_NOT_AVAILABLE`, `409 SHIFT_ALREADY_STARTED` (returns the open shift), `400 CASH_POINT_REQUIRED` (lists them), `409 CASH_POINT_IN_USE`, `409 CASH_POINT_INACTIVE`, `409 ACCOUNT_SHARED`.
+Errors: `403 SHIFT_NOT_AVAILABLE` (lists the shifts of the branch with their times), `409 SHIFT_ALREADY_STARTED` (returns the open shift), `400 CASH_POINT_REQUIRED` (lists them), `409 CASH_POINT_IN_USE`, `409 CASH_POINT_INACTIVE`, `409 ACCOUNT_SHARED`.
 
 #### POST `/shifts/continue`
 
 **Continue the same shift (overtime).** The answer "Continue" in the shift.ended dialog. The same shift and its sessions stay open, and the extra time is counted in overtimeMinutes. There is no reminder after it. No body.
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -590,21 +3097,37 @@ Errors: `409 SHIFT_NOT_STARTED`, `409 SHIFT_TIME_NOT_ENDED`.
 
 #### POST `/shifts/close`
 
-**Close the shift, stay logged in.** The answer "Close shift" in the dialog. Close every open session first. After it, the cashier can start another shift without logging in again. No body.
+**Close the shift, stay logged in.** The answer "Close shift" in the dialog. Close every open session first. After it, the cashier can start another shift without logging in again. No body. The answer has the sales of the shift and a slip to print.
 
-Response `data`:
+Response:
 
 ```json
 {
   "cashierShiftId": "cs8…",
+  "shiftId": "sh1…",
   "name": "Morning",
   "status": "closed",
+  "startedAt": "2026-12-14T06:00:00Z",
+  "expectedEndAt": "2026-12-14T14:00:00Z",
   "endedAt": "2026-12-14T14:10:00Z",
+  "timeEnded": true,
+  "continued": true,
   "overtimeMinutes": 10,
+  "branchId": "b1…",
   "sessionsCount": 2,
-  "cashDifference": "-15.00"
+  "cashDifference": "-15.00",
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "shift_report",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
 }
 ```
+
+Plus all the **Sales fields** (section 3.0).
 
 Errors: `409 SHIFT_NOT_STARTED`, `409 SESSION_STILL_OPEN` (lists them).
 
@@ -616,7 +3139,7 @@ A session is one cashier on one cash point (one drawer) with its own cash count.
 
 **Get my open sessions.** Returns a list. It is empty when no session is open.
 
-Response `data`:
+Response:
 
 ```json
 [
@@ -653,7 +3176,7 @@ Request:
 { "cashPointId": "c1…", "openingCash": "500.00" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -683,7 +3206,7 @@ Request:
 { "type": "out", "amount": "150.00", "reason": "Bought ice" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -701,15 +3224,18 @@ Errors: `403 PERMISSION_DENIED`, `409 SESSION_NOT_OPEN`, `409 INSUFFICIENT_BALAN
 
 **X report (mid-shift).** Live cash totals. Does not close anything. other is what the admin moved on this drawer during the session (expenses, transfers, adjustments). Also returns the sales by order type, platform and financial account, and a slip to print. After the session closes, the same call returns its Z report.
 
-Response `data`:
+Response:
 
 ```json
 {
   "id": "s19…",
   "number": "S-0142",
   "status": "open",
+  "cashPointId": "c1…",
   "cashPointName": "Front counter",
+  "cashierShiftId": "cs8…",
   "openingCash": "500.00",
+  "openedAt": "2026-12-14T06:01:00Z",
   "cash": {
     "cashAccountId": "fa1…",
     "opening": "500.00",
@@ -722,76 +3248,22 @@ Response `data`:
     "other": "0.00",
     "expected": "9450.00"
   },
-  "sales": {
-    "count": 5,
-    "gross": "333.34",
-    "refunded": "25.08",
-    "net": "308.26",
-    "discounts": "0.00",
-    "tax": "40.94",
-    "includedTax": "0.00",
-    "deliveryFees": "0.00",
-    "platformDue": "30.10"
-  },
-  "byOrderType": [
-    {
-      "orderType": "takeaway",
-      "count": 3,
-      "gross": "105.34",
-      "refunded": "25.08",
-      "net": "80.26"
-    },
-    {
-      "orderType": "dine_in",
-      "count": 2,
-      "gross": "228.00",
-      "refunded": "0.00",
-      "net": "228.00"
-    }
-  ],
-  "byPlatform": [
-    {
-      "groupModuleId": "gm1…",
-      "name": "Talabat",
-      "count": 1,
-      "gross": "30.10",
-      "refunded": "0.00",
-      "net": "30.10",
-      "due": "30.10"
-    }
-  ],
-  "byFinancialAccount": [
-    {
-      "id": "fa2…",
-      "name": "Visa",
-      "type": "card",
-      "payments": 2,
-      "received": "114.16",
-      "refunded": "25.08",
-      "net": "89.08"
-    },
-    {
-      "id": "fa1…",
-      "name": "Cash - Front counter",
-      "type": "cash",
-      "payments": 3,
-      "received": "100.16",
-      "refunded": "25.08",
-      "net": "75.08"
-    }
-  ],
-  "refunds": { "count": 2, "amount": "50.16" },
-  "voids": { "count": 1, "amount": "100.00" },
-  "cancelled": { "count": 1, "amount": "25.08" },
-  "openTables": { "count": 1, "amount": "114.00" },
-  "uncollectedDelivery": { "orders": 1, "amount": "260.00" },
   "openOrders": [ { "id": "9d2…", "dailyOrderNumber": 19, "tableNumber": "T5", "totalAmount": "640.00" } ],
   "countedCash": null,
   "difference": null,
   "closedAt": null,
-  "printJobs": [ { "type": "session_report", "copies": 1, "printerId": null } ]
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "session_report",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
 }
 ```
+
+Plus all the **Sales fields** (section 3.0).
 
 #### POST `/sessions/:id/close`
 
@@ -803,24 +3275,48 @@ Request:
 { "countedCash": "9435.00", "leaveOpenOrders": false, "note": "15 short, checked twice" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
   "id": "s19…",
   "number": "S-0142",
   "status": "closed",
-  "expectedCash": "9450.00",
+  "cashPointId": "c1…",
+  "cashPointName": "Front counter",
+  "cashierShiftId": "cs8…",
+  "openingCash": "500.00",
+  "openedAt": "2026-12-14T06:01:00Z",
+  "cash": {
+    "cashAccountId": "fa1…",
+    "opening": "500.00",
+    "openingDifference": "0.00",
+    "cashSales": "8880.00",
+    "deliveryCashCollected": "220.00",
+    "cashIn": "0.00",
+    "cashOut": "150.00",
+    "refunds": "0.00",
+    "other": "0.00",
+    "expected": "9450.00"
+  },
+  "openOrders": [],
   "countedCash": "9435.00",
   "difference": "-15.00",
-  "note": "15 short, checked twice",
   "closedAt": "2026-12-14T14:05:00Z",
-  "uncollectedDelivery": { "orders": 1, "amount": "260.00" },
-  "openOrders": [],
-  "sales": { "count": 5, "net": "308.26", "…": "same fields as the summary" },
-  "printJobs": [ { "type": "session_report", "copies": 1, "printerId": null } ]
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "session_report",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ],
+  "expectedCash": "9450.00",
+  "note": "15 short, checked twice"
 }
 ```
+
+Plus all the **Sales fields** (section 3.0).
 
 Errors: `409 SESSION_NOT_OPEN`, `409 OPEN_ORDERS_EXIST`.
 
@@ -838,7 +3334,7 @@ Phone-first lookup for delivery, and optional for takeaway and dine-in. Create a
 | `search` | string | Name |
 | `page, limit` | int | Default 1, 20 |
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -858,7 +3354,7 @@ Response `data`:
 
 #### POST `/customers`
 
-**Create a customer with addresses.** addresses is optional and can hold several. Each address needs lat and lng, or a zoneId from GET /delivery/zones when the cashier has no location. With both, the location decides the zone. The phone is saved as 01…. 409 returns customerId in details so the app can select the existing customer.
+**Create a customer with addresses.** addresses is optional and can hold several. type is home (default), work or other. title and street are required. Each address needs lat and lng, or a zoneId from GET /delivery/zones when the cashier has no location. With both, the location decides the zone. The phone is saved as 01…. 409 returns customerId in details so the app can select the existing customer.
 
 Request:
 
@@ -868,10 +3364,13 @@ Request:
   "phone": "0100 555 0123",
   "addresses": [
     {
+      "type": "home",
       "title": "Home",
       "street": "Abbas El Akkad",
       "number": "12",
       "floor": "3",
+      "apartment": null,
+      "landmark": null,
       "lat": 30.06,
       "lng": 31.34
     }
@@ -879,7 +3378,7 @@ Request:
 }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -910,7 +3409,7 @@ Errors: `409 PHONE_EXISTS`, `422 OUT_OF_ZONE`.
 
 **One customer with addresses.** hasAccount is true for a customer who registered online. Of their addresses, only those added from this POS or already used in an order here are shown.
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -950,6 +3449,7 @@ Request:
   "addresses": [
     { "id": "ad1…", "floor": "4" },
     {
+      "type": "work",
       "title": "Work",
       "street": "Makram Ebeid",
       "number": "40",
@@ -961,14 +3461,40 @@ Request:
 }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
   "id": "u77…",
   "name": "Mona Adel",
-  "phone": "0100 555 0124",
-  "addresses": [ { "id": "ad1…", "title": "Home", "floor": "4" }, { "id": "ad2…", "title": "Work" } ]
+  "phone": "01005550124",
+  "hasAccount": false,
+  "addresses": [
+    {
+      "id": "ad1…",
+      "title": "Home",
+      "street": "Abbas El Akkad",
+      "number": "12",
+      "floor": "4",
+      "apartment": null,
+      "landmark": null,
+      "lat": 30.06,
+      "lng": 31.34,
+      "zoneId": "z4…"
+    },
+    {
+      "id": "ad2…",
+      "title": "Work",
+      "street": "Makram Ebeid",
+      "number": "40",
+      "floor": null,
+      "apartment": null,
+      "landmark": null,
+      "lat": 30.07,
+      "lng": 31.35,
+      "zoneId": "z4…"
+    }
+  ]
 }
 ```
 
@@ -978,7 +3504,7 @@ Errors: 404 customer not found, `409 PHONE_EXISTS`, `409 CUSTOMER_HAS_ACCOUNT`, 
 
 **List saved addresses.**
 
-Response `data`:
+Response:
 
 ```json
 [
@@ -988,6 +3514,8 @@ Response `data`:
     "street": "Abbas El Akkad",
     "number": "12",
     "floor": "3",
+    "apartment": null,
+    "landmark": null,
     "lat": 30.06,
     "lng": 31.34,
     "zoneId": "z4…"
@@ -999,7 +3527,7 @@ Response `data`:
 
 **Zones of the branch.** To choose the zone by name when there is no location.
 
-Response `data`:
+Response:
 
 ```json
 [ { "zoneId": "z4…", "name": "Nasr City", "deliveryFee": "25.00" } ]
@@ -1015,7 +3543,7 @@ Request:
 { "addressId": "ad2…" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 { "deliverable": true, "zoneId": "z4…", "deliveryFee": "25.00", "estimatedMinutes": 40 }
@@ -1029,7 +3557,7 @@ Takeaway and delivery carts are saved on the server. A normal order is two calls
 
 #### POST `/carts`
 
-**Create a cart with its items.** Send everything you already know. Only orderType is required. groupModuleId (takeaway only) applies the platform prices. orderType is takeaway or delivery. customerId is optional for takeaway. addressId is for delivery only, and can be added later, before checkout. label is null until the cart is held.
+**Create a cart with its items.** Send everything you already know. Only orderType is required. groupModuleId (takeaway only) applies the platform prices. orderType is takeaway or delivery. customerId is optional for takeaway. addressId is for delivery only, and can be added later, before checkout. weight is only for food sold by weight. customer is { id, name, phone } and address has the same fields as in Customers, or null. available turns false on a line that can not be sold now. label is null until the cart is held, expiresAt too. orderId is filled after checkout.
 
 Request:
 
@@ -1044,6 +3572,7 @@ Request:
     {
       "foodId": "f2a9…",
       "quantity": 2,
+      "weight": null,
       "variations": [ { "variationId": "v1…", "optionIds": [ "o3…" ] } ],
       "addons": [ { "addonId": "ad7…", "quantity": 1 } ],
       "noteItemIds": [ "n4…" ],
@@ -1053,41 +3582,46 @@ Request:
 }
 ```
 
-Response `data` is the **Cart object** (section 3.0).
+Response is the **Cart object** (section 3.0).
 
-Errors: `409 SESSION_NOT_OPEN`, `409 MODULE_INACTIVE`, `422 FOOD_UNAVAILABLE`, `422 COUPON_INVALID`, `422 CUSTOMER_REQUIRED`, `409 CUSTOMER_BLOCKED`, `422 OUT_OF_ZONE`.
+Errors: `422 PLATFORM_TAKEAWAY_ONLY`, `409 SESSION_NOT_OPEN`, `409 MODULE_INACTIVE`, `422 FOOD_UNAVAILABLE`, `422 COUPON_INVALID`, `422 CUSTOMER_REQUIRED`, `409 CUSTOMER_BLOCKED`, `422 OUT_OF_ZONE`.
 
 #### PUT `/carts/:id`
 
-**Change anything in the cart.** Add, change or remove items, or set the customer, address, coupon, order type or platform. Fields you leave out stay the same. items, when sent, is the full list: a line with an id is kept or changed, a line without an id is new, and a missing line is removed. Changing the customer or the order type removes the old address. Changing a held cart makes it active again.
+**Change anything in the cart.** Add, change or remove items, or set the customer, address, coupon, order type or platform. Only version is required; fields you leave out stay the same. items, when sent, is the full list: a line with an id is kept or changed, a line without an id is new, and a missing line is removed. Changing the customer or the order type removes the old address. Changing a held cart makes it active again.
 
 Request:
 
 ```json
 {
   "version": 1,
+  "orderType": "takeaway",
+  "groupModuleId": null,
+  "customerId": "u77…",
+  "addressId": null,
+  "couponCode": "WELCOME10",
   "items": [ { "id": "ci1…", "quantity": 3 }, { "foodId": "f9b2…", "quantity": 1 } ]
 }
 ```
 
-Response `data` is the **Cart object** (section 3.0), with:
+Response is the **Cart object** (section 3.0), with:
 
 ```json
-{ "version": 2, "items": [ "… full list …" ], "totalAmount": "401.40" }
+{ "version": 2 }
 ```
 
 Errors: `409 CART_CHANGED` (returns the latest cart), `409 CART_CONVERTED`, `409 CART_NOT_ACTIVE`, `422 FOOD_UNAVAILABLE`, `422 COUPON_INVALID`, `422 OUT_OF_ZONE`.
 
 #### GET `/carts/held`
 
-**List held carts.** All held carts of the branch, newest first. Every terminal sees the same list.
+**List held carts.** customer can be null. All held carts of the branch, newest first. Every terminal sees the same list.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
 | `search` | string | Label, customer name or phone |
 | `page, limit` | int | Default 1, 20 |
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1097,10 +3631,12 @@ Response `data`:
       "label": "H-07",
       "holdLabel": "Blue shirt",
       "orderType": "takeaway",
+      "groupModuleId": null,
       "itemsCount": 3,
       "totalAmount": "235.98",
       "heldAt": "2026-12-14T10:05:00Z",
-      "heldBy": "Ahmed"
+      "heldBy": "Ahmed",
+      "customer": { "id": "u77…", "name": "Mona Adel", "phone": "01005550123" }
     }
   ],
   "pagination": { "page": 1, "limit": 20, "totalItems": 1, "totalPages": 1 }
@@ -1111,17 +3647,25 @@ Response `data`:
 
 **Open a cart.** Used to open a held cart. Prices are checked again, and warnings say what changed: PRICE_CHANGED, FOOD_UNAVAILABLE or COUPON_INVALID. Opening it changes nothing, so it stays in the held list until someone edits it or checks out.
 
-Response `data` is the **Cart object** (section 3.0), with:
+Response is the **Cart object** (section 3.0), with:
 
 ```json
 {
+  "label": "H-07",
+  "holdLabel": "Blue shirt",
   "status": "held",
+  "expiresAt": "2026-12-14T22:00:00Z",
   "warnings": [
     {
       "itemId": "ci1…",
       "reason": "PRICE_CHANGED",
       "oldUnitPrice": "110.00",
       "newUnitPrice": "115.00"
+    },
+    {
+      "itemId": "ci2…",
+      "reason": "FOOD_UNAVAILABLE",
+      "message": "\"Cola\" is not available now"
     }
   ]
 }
@@ -1137,10 +3681,18 @@ Request:
 { "holdLabel": "Blue shirt" }
 ```
 
-Response `data`:
+Response:
 
 ```json
-{ "id": "ct1…", "label": "H-07", "status": "held", "heldAt": "2026-12-14T10:05:00Z" }
+{
+  "id": "ct1…",
+  "label": "H-07",
+  "holdLabel": "Blue shirt",
+  "status": "held",
+  "version": 2,
+  "heldAt": "2026-12-14T10:05:00Z",
+  "expiresAt": "2026-12-14T22:05:00Z"
+}
 ```
 
 Errors: `409 CART_EMPTY`.
@@ -1149,28 +3701,44 @@ Errors: `409 CART_EMPTY`.
 
 **Print the check before payment.** Optional. For takeaway or delivery customers who want to see the bill first. Changes nothing in the cart.
 
-Response `data`:
+Response:
 
 ```json
-{ "printJobs": [ { "type": "check", "printerId": "pr2…" } ] }
+{
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "check",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
+}
 ```
 
 Errors: `409 CART_EMPTY`.
 
 #### POST `/carts/:id/checkout`
 
-**Turn the cart into an order.** Header Idempotency-Key required. Works on active and held carts. Creates the order, sends it to the kitchen and returns the kitchen ticket and receipt. Takeaway sends payments here. Delivery needs a customer and an address, and sends either no payments (cash on delivery) or the full amount. Payments are left out for a platform with due on. Payments must add up to the total; extra cash goes in tendered and comes back as change. Sending the same request again with the same key returns the same order and charges nothing.
+**Turn the cart into an order.** Header Idempotency-Key required. For a delivery order, order.delivery is filled (see the Order object). Works on active and held carts. Creates the order, sends it to the kitchen and returns the kitchen ticket and receipt. Takeaway sends payments here. Delivery needs a customer and an address, and sends either no payments (cash on delivery) or the full amount. Payments are left out for a platform with due on. Payments must add up to the total; extra cash goes in tendered and comes back as change. Sending the same request again with the same key returns the same order and charges nothing.
 
 Request:
 
 ```json
 {
   "expectedTotal": "235.98",
-  "payments": [ { "financialAccountId": "fa1…", "amount": "235.98", "tendered": "250.00" } ]
+  "payments": [
+    {
+      "financialAccountId": "fa1…",
+      "amount": "235.98",
+      "tendered": "250.00",
+      "reference": null
+    }
+  ]
 }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1178,8 +3746,19 @@ Response `data`:
   "order": "… Order object …",
   "change": "14.02",
   "printJobs": [
-    { "id": "pj1…", "printerId": "pr1…", "type": "kitchen", "round": 1 },
-    { "id": "pj2…", "printerId": "pr2…", "type": "receipt" }
+    {
+      "printerId": null,
+      "type": "kitchen",
+      "copies": 1,
+      "round": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    },
+    {
+      "printerId": null,
+      "type": "receipt",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
   ]
 }
 ```
@@ -1196,7 +3775,7 @@ Request:
 { "reason": "Customer left" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 { "id": "ct1…", "status": "abandoned" }
@@ -1223,6 +3802,7 @@ Request:
     {
       "foodId": "f2a9…",
       "quantity": 2,
+      "weight": null,
       "variations": [ { "variationId": "v1…", "optionIds": [ "o3…" ] } ],
       "addons": [ { "addonId": "ad7…", "quantity": 1 } ],
       "noteItemIds": [ "n4…" ],
@@ -1233,11 +3813,12 @@ Request:
 }
 ```
 
-Response `data` is the **Order object** (section 3.0), with:
+Response is the **Order object** (section 3.0), with:
 
 ```json
 {
-  "orderNumber": "T-019",
+  "id": "9d2…",
+  "orderNumber": "POS-9D2B51C0D1E2",
   "orderType": "dine_in",
   "status": "open",
   "paymentStatus": "unpaid",
@@ -1269,22 +3850,29 @@ Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 TABLE_OCCUPIED`, `4
 | `tableId` | uuid |  |
 | `groupModuleId` | uuid | Orders of one platform |
 | `deliveryManId` | uuid | Orders of one driver |
-| `paymentStatus` | enum | unpaid, for example: cash still with drivers |
+| `paymentStatus` | enum | unpaid \| partial \| paid \| due \| partially_refunded \| refunded |
 | `search` | string | Order number or phone |
 | `from, to` | date |  |
 | `page, limit` | int | Default 1, 20 |
 
-Response `data`:
+Response:
 
 ```json
 {
   "data": [
     {
       "id": "8c1e…",
-      "orderNumber": "A-041",
+      "orderNumber": "POS-8C1E40A1B2C3",
+      "dailyOrderNumber": 41,
       "orderType": "takeaway",
+      "orderSource": "pos",
       "status": "ready",
       "paymentStatus": "paid",
+      "groupModuleId": null,
+      "deliveryManId": null,
+      "tableId": null,
+      "tableNumber": null,
+      "guests": null,
       "totalAmount": "235.98",
       "customerName": "Mona Adel",
       "createdAt": "2026-12-14T10:02:10Z"
@@ -1296,9 +3884,9 @@ Response `data`:
 
 #### GET `/orders/:id`
 
-**Order details.**
+**Order details.** customer, delivery and dineIn are null when they do not apply. delivery is filled for delivery orders and dineIn for tables: see the Order object.
 
-Response `data` is the **Order object** (section 3.0).
+Response is the **Order object** (section 3.0).
 
 #### POST `/orders/:id/items`
 
@@ -1312,6 +3900,7 @@ Request:
     {
       "foodId": "f2a9…",
       "quantity": 2,
+      "weight": null,
       "variations": [ { "variationId": "v1…", "optionIds": [ "o3…" ] } ],
       "addons": [ { "addonId": "ad7…", "quantity": 1 } ],
       "noteItemIds": [ "n4…" ],
@@ -1321,19 +3910,17 @@ Request:
 }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
   "addedItemIds": [ "oi9…" ],
   "subtotal": "230.00",
   "discountAmount": "23.00",
-  "serviceCharge": "0.00",
-  "deliveryFee": "0.00",
   "taxAmount": "28.98",
   "includedTaxAmount": "0.00",
   "totalAmount": "235.98",
-  "order": { "id": "9d2…", "…": "the full order" }
+  "order": "… Order object …"
 }
 ```
 
@@ -1347,10 +3934,26 @@ Request:
 { "quantity": 1, "note": "Well done" }
 ```
 
-Response `data`:
+Response is the **Order object** (section 3.0), with:
 
 ```json
-{ "id": "9d2…", "…": "the full order" }
+{
+  "id": "9d2…",
+  "orderNumber": "POS-9D2B51C0D1E2",
+  "orderType": "dine_in",
+  "status": "open",
+  "paymentStatus": "unpaid",
+  "dineIn": {
+    "table": { "id": "t5…", "number": "T5", "hallId": "h1…", "hallName": "Main hall" },
+    "guests": 3,
+    "captain": { "id": "cp1…", "name": "Karim" },
+    "mergedIntoId": null,
+    "checks": []
+  },
+  "paidAmount": "0.00",
+  "balance": "235.98",
+  "payments": []
+}
 ```
 
 Errors: `409 ITEM_ALREADY_SENT` (use void).
@@ -1367,7 +3970,7 @@ Request:
 { "quantity": 1, "reason": "Wrong item" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1377,13 +3980,18 @@ Response `data`:
   "status": "open",
   "subtotal": "230.00",
   "discountAmount": "23.00",
-  "serviceCharge": "0.00",
-  "deliveryFee": "0.00",
   "taxAmount": "28.98",
   "includedTaxAmount": "0.00",
   "totalAmount": "235.98",
   "balance": "128.80",
-  "printJobs": [ { "type": "void", "printerId": "pr1…" } ]
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "void",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
 }
 ```
 
@@ -1393,13 +4001,39 @@ Errors: `409 ITEM_NOT_SENT` (change it instead), `409 VOID_QUANTITY`, `409 ALREA
 
 **Send unsent items.** Stamps sentAt and round on unsent items and returns their kitchen ticket. If the answer was lost, print the round again with GET /orders/:id/print?type=kitchen&round=2. Routing to several kitchen printers by category is not built.
 
-Response `data`:
+Response:
 
 ```json
 {
   "round": 2,
-  "items": [ { "id": "oi9…", "name": "Mixed grill", "quantity": 1 } ],
-  "printJobs": [ { "id": "pj3…", "printerId": "pr1…", "type": "kitchen", "round": 2 } ]
+  "items": [
+    {
+      "id": "oi9…",
+      "foodId": "f2a9…",
+      "name": "Mixed grill",
+      "quantity": 2,
+      "weight": null,
+      "weightUnit": null,
+      "unitPrice": "115.00",
+      "lineTotal": "230.00",
+      "variations": [ { "variationId": "v1…", "name": "Size", "optionId": "o3…", "option": "Large" } ],
+      "addons": [ { "addonId": "ad7…", "name": "Extra garlic", "quantity": 1 } ],
+      "note": "No onion, well done",
+      "round": 2,
+      "sentAt": "2026-12-14T13:20:00Z",
+      "voidedQuantity": 0,
+      "refundedQuantity": 0
+    }
+  ],
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "kitchen",
+      "copies": 1,
+      "round": 2,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
 }
 ```
 
@@ -1415,7 +4049,7 @@ Request:
 { "status": "ready" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 { "id": "8c1e…", "status": "ready" }
@@ -1435,7 +4069,7 @@ Request:
 { "type": "percentage", "value": "10.00", "reason": "Regular customer" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1463,10 +4097,22 @@ Request:
 { "reasonId": "rs1…", "reason": "Customer left" }
 ```
 
-Response `data`:
+Response:
 
 ```json
-{ "status": "cancelled", "refundDue": "0.00", "printJobs": [ { "type": "void" } ] }
+{
+  "id": "8c1e…",
+  "status": "cancelled",
+  "refundDue": "0.00",
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "void",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
+}
 ```
 
 #### POST `/orders/:id/refund`
@@ -1485,10 +4131,15 @@ Request:
 }
 ```
 
-Response `data`:
+Response:
 
 ```json
-{ "refundId": "rf1…", "amount": "115.00", "paymentStatus": "partially_refunded" }
+{
+  "refundId": "rf1…",
+  "amount": "115.00",
+  "status": "completed",
+  "paymentStatus": "partially_refunded"
+}
 ```
 
 Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 ALREADY_REFUNDED`, `409 REFUND_QUANTITY`, `409 NOT_PAID`, `409 INVALID_TRANSITION`, `409 INSUFFICIENT_BALANCE`, `422 ACCOUNT_NOT_IN_POS`, `409 IDEMPOTENCY_CONFLICT`.
@@ -1505,26 +4156,56 @@ Request:
 
 ```json
 {
-  "checkId": null,
+  "checkId": "ck1…",
   "payments": [
-    { "financialAccountId": "fa1…", "amount": "200.00", "tendered": "200.00" },
-    { "financialAccountId": "fa2…", "amount": "35.98", "reference": "TRX-88123" }
+    { "financialAccountId": "fa1…", "amount": "100.00", "tendered": "100.00" },
+    { "financialAccountId": "fa2…", "amount": "28.80", "reference": "TRX-88123" }
   ]
 }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
-  "paymentStatus": "paid",
-  "paidAmount": "235.98",
-  "balance": "0.00",
+  "id": "9d2…",
+  "paymentStatus": "partial",
+  "paidAmount": "128.80",
+  "totalAmount": "441.20",
+  "balance": "312.40",
   "change": "0.00",
-  "status": "completed",
-  "tableFreed": true,
-  "checks": [],
-  "printJobs": [ { "type": "receipt" } ]
+  "status": "billing",
+  "tableFreed": false,
+  "checks": [
+    {
+      "id": "ck1…",
+      "number": 1,
+      "label": "Check 1",
+      "total": "128.80",
+      "balance": "0.00",
+      "status": "paid",
+      "paidAt": "2026-12-14T14:00:00Z",
+      "items": [ { "orderItemId": "oi1…", "quantity": 1 } ]
+    },
+    {
+      "id": "ck2…",
+      "number": 2,
+      "label": "Check 2",
+      "total": "312.40",
+      "balance": "312.40",
+      "status": "unpaid",
+      "paidAt": null,
+      "items": [ { "orderItemId": "oi1…", "quantity": 1 } ]
+    }
+  ],
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "receipt",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
 }
 ```
 
@@ -1548,26 +4229,31 @@ Request:
 }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
+  "id": "9d2…",
   "checks": [
     {
       "id": "ck1…",
       "number": 1,
       "label": "Check 1",
-      "status": "unpaid",
       "total": "128.80",
-      "balance": "128.80"
+      "balance": "128.80",
+      "status": "unpaid",
+      "paidAt": null,
+      "items": [ { "orderItemId": "oi1…", "quantity": 1 } ]
     },
     {
       "id": "ck2…",
       "number": 2,
       "label": "Check 2",
-      "status": "unpaid",
       "total": "312.40",
-      "balance": "312.40"
+      "balance": "312.40",
+      "status": "unpaid",
+      "paidAt": null,
+      "items": [ { "orderItemId": "oi1…", "quantity": 1 } ]
     }
   ]
 }
@@ -1587,7 +4273,7 @@ Uses existing halls and hall_tables. Opening a table is POST /orders with orderT
 |---|---|---|
 | `hallId` | uuid | Optional |
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1603,12 +4289,14 @@ Response `data`:
           "state": "occupied",
           "order": {
             "id": "9d2…",
-            "orderNumber": "T-019",
+            "orderNumber": "POS-9D2B51C0D1E2",
+            "dailyOrderNumber": 19,
             "guests": 3,
             "openedAt": "2026-12-14T13:10:00Z",
             "totalAmount": "640.00",
             "paymentStatus": "unpaid",
-            "captainName": "Karim"
+            "captainName": "Karim",
+            "customerName": null
           }
         },
         { "id": "t6…", "number": "T6", "capacity": 2, "state": "free", "order": null }
@@ -1628,7 +4316,7 @@ Request:
 { "toTableId": "t6…" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1642,7 +4330,7 @@ Errors: `409 TABLE_OCCUPIED`, `409 TABLE_INACTIVE`.
 
 #### POST `/orders/:id/merge`
 
-**Merge tables.** Items of the source orders move into this one. Sources close as merged and their tables free. The guests are added together. A source that is partly paid is refused: merge the other order into it instead.
+**Merge tables.** Items of the source orders move into this one. Sources close as merged and their tables free. The guests are added together. The answer is the full order. A source that is partly paid is refused: merge the other order into it instead.
 
 Request:
 
@@ -1650,19 +4338,26 @@ Request:
 { "sourceOrderIds": [ "9d3…" ] }
 ```
 
-Response `data`:
+Response is the **Order object** (section 3.0), with:
 
 ```json
 {
   "id": "9d2…",
-  "mergedOrderIds": [ "9d3…" ],
-  "subtotal": "230.00",
-  "discountAmount": "23.00",
-  "serviceCharge": "0.00",
-  "deliveryFee": "0.00",
-  "taxAmount": "28.98",
-  "includedTaxAmount": "0.00",
-  "totalAmount": "235.98"
+  "orderNumber": "POS-9D2B51C0D1E2",
+  "orderType": "dine_in",
+  "status": "open",
+  "paymentStatus": "unpaid",
+  "dineIn": {
+    "table": { "id": "t5…", "number": "T5", "hallId": "h1…", "hallName": "Main hall" },
+    "guests": 3,
+    "captain": { "id": "cp1…", "name": "Karim" },
+    "mergedIntoId": null,
+    "checks": []
+  },
+  "paidAmount": "0.00",
+  "balance": "235.98",
+  "payments": [],
+  "mergedOrderIds": [ "9d3…" ]
 }
 ```
 
@@ -1678,10 +4373,21 @@ Request:
 { "checkId": null }
 ```
 
-Response `data`:
+Response:
 
 ```json
-{ "status": "billing", "printJobs": [ { "type": "check", "printerId": "pr2…" } ] }
+{
+  "id": "9d2…",
+  "status": "billing",
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "check",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
+}
 ```
 
 Errors: `409 UNSENT_ITEMS`, `409 ORDER_EMPTY`.
@@ -1698,7 +4404,7 @@ The restaurant own drivers. They use the same driver app: picking up and deliver
 |---|---|---|
 | `available` | bool | true: only drivers with no active order |
 
-Response `data`:
+Response:
 
 ```json
 [
@@ -1724,7 +4430,7 @@ Request:
 { "deliveryManId": "dm3…" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 { "id": "8c1e…", "shippingStatus": "assigned", "deliveryManId": "dm3…" }
@@ -1742,7 +4448,7 @@ Request:
 { "amount": "260.00", "note": "" }
 ```
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1763,14 +4469,14 @@ The server builds print content; the app sends it to the printer. Reprints use t
 
 #### GET `/orders/:id/print`
 
-**Get print jobs.**
+**Get print jobs.** round is only on kitchen tickets. bold and size can be missing on a line: then it is normal text.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
 | `type` | enum | receipt\|kitchen\|void |
 | `round` | int | Dine-in kitchen tickets. Leave out for all rounds |
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1779,10 +4485,11 @@ Response `data`:
       "printerId": "pr1…",
       "type": "kitchen",
       "copies": 1,
+      "round": 2,
       "lines": [
-        { "text": "T-019 · Round 2 · T5", "bold": true, "size": 2 },
-        { "text": "1 x Mixed grill" },
-        { "text": "  – Well done" }
+        { "text": "#19  T5  ROUND 2", "bold": true, "size": 2 },
+        { "text": "1 x Mixed grill", "bold": true },
+        { "text": "  Well done" }
       ]
     }
   ]
@@ -1804,7 +4511,7 @@ Permission: `pos.reports.view`
 | `date` | YYYY-MM-DD | Optional. Default: the current business day |
 | `shiftId` | uuid | Optional. Only this shift |
 
-Response `data`:
+Response:
 
 ```json
 {
@@ -1817,69 +4524,6 @@ Response `data`:
   "expectedCash": "714.16",
   "countedCash": "709.16",
   "cashDifference": "-5.00",
-  "sales": {
-    "count": 5,
-    "gross": "333.34",
-    "refunded": "25.08",
-    "net": "308.26",
-    "discounts": "0.00",
-    "tax": "40.94",
-    "includedTax": "0.00",
-    "deliveryFees": "0.00",
-    "platformDue": "30.10"
-  },
-  "byOrderType": [
-    {
-      "orderType": "takeaway",
-      "count": 3,
-      "gross": "105.34",
-      "refunded": "25.08",
-      "net": "80.26"
-    },
-    {
-      "orderType": "dine_in",
-      "count": 2,
-      "gross": "228.00",
-      "refunded": "0.00",
-      "net": "228.00"
-    }
-  ],
-  "byPlatform": [
-    {
-      "groupModuleId": "gm1…",
-      "name": "Talabat",
-      "count": 1,
-      "gross": "30.10",
-      "refunded": "0.00",
-      "net": "30.10",
-      "due": "30.10"
-    }
-  ],
-  "byFinancialAccount": [
-    {
-      "id": "fa2…",
-      "name": "Visa",
-      "type": "card",
-      "payments": 2,
-      "received": "114.16",
-      "refunded": "25.08",
-      "net": "89.08"
-    },
-    {
-      "id": "fa1…",
-      "name": "Cash - Front counter",
-      "type": "cash",
-      "payments": 3,
-      "received": "100.16",
-      "refunded": "25.08",
-      "net": "75.08"
-    }
-  ],
-  "refunds": { "count": 2, "amount": "50.16" },
-  "voids": { "count": 1, "amount": "100.00" },
-  "cancelled": { "count": 1, "amount": "25.08" },
-  "openTables": { "count": 1, "amount": "114.00" },
-  "uncollectedDelivery": { "orders": 0, "amount": "0.00" },
   "byCashier": [
     {
       "cashierManId": "cm2…",
@@ -1900,12 +4544,37 @@ Response `data`:
     {
       "id": "s19…",
       "number": "S-0142",
-      "…": "one row per session, with its sales and cash"
+      "status": "closed",
+      "branchId": "b1…",
+      "branchName": "Nasr City",
+      "cashPointId": "c1…",
+      "cashPointName": "Front counter",
+      "cashierManId": "cm2…",
+      "cashierName": "Ahmed",
+      "cashierShiftId": "cs8…",
+      "shiftName": "Morning",
+      "openedAt": "2026-12-14T06:01:00Z",
+      "closedAt": "2026-12-14T14:05:00Z",
+      "sales": { "count": 5, "gross": "333.34", "refunded": "25.08", "net": "308.26" },
+      "openingCash": "500.00",
+      "openingDifference": "0.00",
+      "expectedCash": "575.08",
+      "countedCash": "570.08",
+      "cashDifference": "-5.00"
     }
   ],
-  "printJobs": [ { "type": "z_report", "copies": 1, "printerId": null } ]
+  "printJobs": [
+    {
+      "printerId": null,
+      "type": "z_report",
+      "copies": 1,
+      "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
+    }
+  ]
 }
 ```
+
+Plus all the **Sales fields** (section 3.0).
 
 ## PART 4: ERRORS AND REALTIME
 
@@ -1934,14 +4603,14 @@ Response `data`:
 | 409 | `CUSTOMER_BLOCKED` | The restaurant or Keeto blocked this customer | Ask the admin |
 | 409 | `CUSTOMER_HAS_ACCOUNT` | Changing data the customer saved online | Add a new address instead |
 | 409 | `DRIVER_REQUIRED` | Sending a delivery out without a driver | Open the driver list |
-| 403 | `SHIFT_NOT_AVAILABLE` | Shift is inactive, of another branch, or outside its time (more than maxStartTime minutes before startTime, or after endTime) | Choose another shift |
+| 403 | `SHIFT_NOT_AVAILABLE` | No active shift of the branch fits the time now. Lists the shifts with their times | Show when the next shift opens |
 | 409 | `SHIFT_ALREADY_STARTED` | The cashier already has an open shift | Continue the returned shift |
 | 409 | `SHIFT_NOT_STARTED` | Opening a session before starting a shift | Show the start shift screen |
 | 409 | `SESSION_STILL_OPEN` | Logout while a session is open | Close the session first |
 | 409 | `MODULE_INACTIVE` | The order type or platform is switched off | Refresh bootstrap |
 | 409 | `CART_CHANGED` | Another terminal changed the cart first | Show the returned cart and try again |
 | 409 | `CART_NOT_ACTIVE` | Cart is abandoned or expired | Start a new cart |
-| 409 | `PHONE_EXISTS` | Another customer already has this phone | Select the returned customer |
+| 409 / 400 | `PHONE_EXISTS` | Another customer already has this phone | Select the returned customer |
 | 409 | `CASH_ALREADY_COLLECTED` | Collecting the same delivery cash twice | Refresh the order |
 | 422 | `REFERENCE_REQUIRED` | Card, wallet or bank payment without a reference | Ask for the transaction number |
 | 422 | `SPLIT_QUANTITY_MISMATCH` | Split items do not add up to the order | Fix the split |
@@ -1970,6 +4639,21 @@ Response `data`:
 | 422 | `DISCOUNT_LIMIT` | Manual discount above the setting | Ask a manager |
 | 422 | `AMOUNT_MISMATCH` | Collected cash differs from due | Add a note |
 | 403 | `PERMISSION_DENIED` | Missing POS permission | Ask for a manager login |
+| 400 | `USER_NAME_EXISTS` | Admin: userName belongs to another cashier | Ask for another one |
+| 400 | `EMAIL_EXISTS` | Admin: email belongs to another cashier | Ask for another one |
+| 409 | `NAME_EXISTS` | Admin: a platform with this name exists | Use another name |
+| 422 | `PLATFORM_TAKEAWAY_ONLY` | A platform on an order that is not takeaway | Switch to takeaway or remove the platform |
+| 409 | `LAST_ACTIVE_MODULE` | Admin: closing the last open module of a branch (lists the branches) | Keep one module open |
+| 409 | `GROUP_MODULE_IN_USE` | Admin: deleting a platform with orders or payments | Make it inactive |
+| 409 | `PAYMENT_EXCEEDS_DUE` | Admin: platform payment above what it owes | Show totalRemaining |
+| 409 | `POS_SESSION_OPEN` | Admin: changing a POS while a cashier has a session on it | Close the session first |
+| 409 | `POS_HAS_MOVEMENTS` | Admin: deleting or moving a POS with cash movements | Deactivate it |
+| 409 | `CASHIER_HAS_SHIFTS` | Admin: deleting a cashier who worked shifts | Deactivate the account |
+| 409 | `ACCOUNT_IN_USE` | Admin: the account is already the cash account of a POS | Choose another account |
+| 400 | `ACCOUNT_TYPE_MISSING` | Admin: linking an account that has no type | Set its type first |
+| 400 | `CASH_ACCOUNT_NOT_SHAREABLE` | Admin: linking a cash account to another POS | Link card, wallet or bank accounts only |
+| 409 | `ALREADY_OWN_ACCOUNT` | Admin: the POS already has its own cash account | Nothing to do |
+| 409 | `BALANCE_READ_ONLY` | Admin: editing a balance directly | Use the balance adjustment |
 
 #### 4.2 Realtime events
 
@@ -1977,15 +4661,15 @@ Each terminal joins the room of its branch after login.
 
 | **Event** | **Payload** | **When** |
 |---|---|---|
-| `shift.ended` | `{ cashierShiftId, name, expectedEndAt, timeEnded, overtimeMinutes, openSessions }` | Built. Shift time ended and the cashier is still open. Sent once, over the socket, to that cashier only. The app shows the dialog: Continue or Close shift |
+| `shift.ended` | `{ cashierShiftId, shiftId, name, status, startedAt, expectedEndAt, endedAt, timeEnded, continued, overtimeMinutes, openSessions }` | Built. Shift time ended and the cashier is still open. Sent once, over the socket, to that cashier only. The app shows the dialog: Continue or Close shift |
 | `cart.updated` | `{ id, label, status, version }` | Built. Cart held, resumed, converted or abandoned; refreshes the held list on every terminal |
-| `order.created` | `{ id, orderNumber, orderType, source }` | Built for POS orders. Refreshes the order list on every terminal of the branch |
+| `order.created` | `{ id, orderNumber, dailyOrderNumber, orderType, source }` | Built for POS orders. Refreshes the order list on every terminal of the branch |
 | `order.updated` | `{ id, status, paymentStatus }` | Built for POS orders. Any status or payment change |
 | `order.assigned` | `{ id, deliveryManId }` | Built. Driver chosen or changed (the driver also gets a push notification) |
 | `table.updated` | `{ tableId, state, orderId }` | Built. Table opened, moved, merged, billed or freed |
 | `kitchen.round` | `{ orderId, round, printerIds }` | Built. Items sent, so a kitchen display can show them |
 | `menu.updated` | `{ version }` | Not built yet. Price, availability, module or platform changed; call /menu or /bootstrap again |
-| `session.closed` | `{ sessionId }` | Refresh the open sessions on that cashier's terminals |
+| `session.closed` | `{ sessionId }` | Not built yet. Refresh the open sessions on that cashier's terminals |
 
 ## PART 5: DECISIONS AND PENDING ITEMS
 
@@ -1995,7 +4679,7 @@ Each terminal joins the room of its branch after login.
 2. `restaurantId` is inside `restaurant`, and `branchId` is inside `branch`.
 3. `/auth/me` is now `/auth/profile`.
 4. The app doesn't cache the data.
-5. Login does not start the shift. `POST /shifts/start` starts it and opens the first session in the same call. `POST /shifts/close` or logout closes it. Closing a session does not.
+5. Login does not start the shift, and the cashier does not choose it. `POST /shifts/start` picks the shift whose time is now (if two fit, the one that starts later), starts it and opens the first session in the same call. `POST /shifts/close` or logout closes it. Closing a session does not.
 6. Customers can be updated with `PUT`, and created with `addresses`.
 7. Held carts have their own endpoint, `GET /carts/held`.
 8. The cart part went from 11 endpoints to 8. A normal order needs 2 calls.

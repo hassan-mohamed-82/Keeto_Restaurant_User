@@ -1,23 +1,19 @@
 import { createHash } from "crypto";
 import { Request, Response } from "express";
 import { SuccessResponse } from "../../utils/response";
-import { extractLang, getLocalizedName } from "../../helpers/localization.helper";
+import { extractLang, getLocalizedName, type Language } from "../../helpers/localization.helper";
 import { fromCents } from "../../helpers/money.helper";
 import { effectiveLinkPrice } from "../../helpers/optionAddons.helper";
+import { cachedPosMenu, secondsToNextPriceChange } from "../../helpers/posMenuCache.helper";
 import { getPosDiscounts, loadPosCatalog, loadPosModule, priceToCents } from "../../helpers/posCatalog.helper";
+import type { GroupModule } from "../../models/schema";
 import type { ServiceModule } from "../../helpers/pricing.overrides";
 import { applyPriorityDiscount } from "../../utils/discount";
 import { getCashier } from "../../middlewares/cashierAuth";
 
-// GET /menu?orderType=&groupModuleId=&lang= — السعر قد يختلف حسب نوع الطلب
-export const getMenu = async (req: Request, res: Response) => {
-    const { restaurantId, branchId } = getCashier(res);
-    const lang = extractLang(req);
-    const groupModuleId = (req.query.groupModuleId as string | undefined) || null;
+type MenuParams = { restaurantId: string; branchId: string; orderType: ServiceModule; platform: GroupModule | null; lang: Language };
 
-    const orderType = groupModuleId ? "takeaway" : (req.query.orderType as ServiceModule | undefined) ?? "takeaway";
-
-    const platform = groupModuleId ? await loadPosModule(restaurantId, branchId, "takeaway", groupModuleId) : null;
+const buildMenu = async ({ restaurantId, branchId, orderType, platform, lang }: MenuParams) => {
     const [{ foods, categories }, discounts] = await Promise.all([
         loadPosCatalog({ restaurantId, branchId, orderType, platform }),
         getPosDiscounts(restaurantId),
@@ -68,5 +64,18 @@ export const getMenu = async (req: Request, res: Response) => {
     };
     // يتغير فقط عندما يتغير محتوى المنيو
     const version = createHash("sha1").update(JSON.stringify(data)).digest("hex").slice(0, 16);
-    return SuccessResponse(res, { message: "Menu fetched successfully", data: { version, ...data } });
+    return { menu: { version, ...data }, seconds: await secondsToNextPriceChange(foods.values()) };
+};
+
+// GET /menu?orderType=&groupModuleId=&lang= — السعر قد يختلف حسب نوع الطلب
+export const getMenu = async (req: Request, res: Response) => {
+    const { restaurantId, branchId } = getCashier(res);
+    const lang = extractLang(req);
+    const groupModuleId = (req.query.groupModuleId as string | undefined) || null;
+    const orderType = groupModuleId ? "takeaway" : (req.query.orderType as ServiceModule | undefined) ?? "takeaway";
+
+    const platform = groupModuleId ? await loadPosModule(restaurantId, branchId, "takeaway", groupModuleId) : null;
+    const menu = await cachedPosMenu(restaurantId, [branchId, orderType, groupModuleId, lang],
+        () => buildMenu({ restaurantId, branchId, orderType, platform, lang }));
+    return SuccessResponse(res, { message: "Menu fetched successfully", data: menu });
 };
