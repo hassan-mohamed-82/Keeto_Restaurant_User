@@ -8,7 +8,7 @@ import { BadRequest, ForbiddenError, NotFound, UnauthorizedError } from "../../E
 import { SuccessResponse } from "../../utils/response";
 import { parseFilterDate } from "../../utils/filterDate";
 import { FinancialAccount, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
-import { fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
+import { cashDifference, fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
 import { buildCashReport } from "../../helpers/cashReport.helper";
 
 export const getRestaurantId = (req: Request): string => {
@@ -73,7 +73,7 @@ export const adjustFinancialAccount = async (req: Request, res: Response) => {
             id,
             previousBalance: account.balance ?? "0.00",
             balance: fromCents(counted),
-            difference: fromCents(difference),
+            ...cashDifference("difference", fromCents(difference)),
         };
     });
 

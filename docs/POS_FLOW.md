@@ -145,7 +145,7 @@ The notice is the socket event `shift.ended`, sent once to that cashier. The app
 | **Step** | **Call** | **What it does** |
 |---|---|---|
 | 1 | `GET /sessions/:id/summary` | Shows sales and the cash that should be in the drawer |
-| 2 | `POST /sessions/:id/close` | Cashier enters the counted cash. The difference is saved. Repeat for each open session. **The shift stays open** |
+| 2 | `POST /sessions/:id/close` | Cashier enters the counted cash. The answer has `difference` (never negative) and `differenceType`: `over`, `shortage` (عجز) or `balanced`. Repeat for each open session. **The shift stays open** |
 | 3 | `POST /shifts/close` | **Closes this cashier's shift** and stays logged in, so another shift can start. Other cashiers continue |
 | 4 | `POST /auth/logout` | Logs out. It also closes the shift if it is still open |
 | 5 | `GET /reports/day` | The whole day for all cashiers of the branch. Needs `pos.reports.view` |

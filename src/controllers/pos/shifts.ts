@@ -5,7 +5,7 @@ import { db } from "../../models/connection";
 import { cashierMen, cashierShifts, posSessions, shifts } from "../../models/schema";
 import { ConflictError, ForbiddenError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
-import { fromCents, toCents } from "../../helpers/money.helper";
+import { cashDifference, fromCents, toCents } from "../../helpers/money.helper";
 import { findShiftForNow, timeToMinutes } from "../../helpers/shiftTime.helper";
 import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
 import { openFirstSession } from "./sessions";
@@ -105,7 +105,7 @@ export const closeOpenShift = async (tx: DbTx, cashierManId: string) => {
         ...presentShift({ ...open, status: "closed", endedAt }, endedAt),
         branchId: open.branchId,
         sessionsCount: Number(totals.n),
-        cashDifference: fromCents(toCents(totals.difference, "difference")),
+        ...cashDifference("cashDifference", fromCents(toCents(totals.difference, "difference"))),
     };
 };
 

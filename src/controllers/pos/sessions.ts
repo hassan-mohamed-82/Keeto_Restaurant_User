@@ -6,7 +6,7 @@ import { cashiers, FinancialAccounts, financialTransactions, hallTables, orders,
 import { BadRequest, ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { DbTx, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
-import { fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
+import { cashDifference, fromCents, toCents, toPositiveCents } from "../../helpers/money.helper";
 import {
     findOpenSessionOfPos, findOpenShift, listOpenSessions, lockOpenShift, runOpeningTx, runPosTx, presentSession, sessionNumber,
 } from "../../helpers/posSession.helper";
@@ -90,7 +90,7 @@ const createSession = async (
         throw (err?.cause ?? err)?.code === "ER_DUP_ENTRY" ? posInUse() : err;
     });
     const [row] = await tx.select().from(posSessions).where(eq(posSessions.id, id));
-    return { ...presentSession(row, pos.name), openingDifference: row.openingDifference };
+    return { ...presentSession(row, pos.name), ...cashDifference("openingDifference", row.openingDifference) };
 };
 
 /** Starting a shift opens its first session. The POS can be left out when the branch has only one. */
@@ -182,7 +182,7 @@ const sessionReport = async (cashierManId: string, id: string) => {
     const cash = {
         cashAccountId: session.financialAccountId,
         opening: session.openingCash,
-        openingDifference: session.openingDifference,
+        ...cashDifference("openingDifference", session.openingDifference),
         cashSales: fromCents(sum("sale")),
         deliveryCashCollected: fromCents(sum("delivery_cash")),
         cashIn: fromCents(sum("cash_in")),
@@ -197,7 +197,7 @@ const sessionReport = async (cashierManId: string, id: string) => {
     ]);
     return {
         ...presentSession(session, found.name), cash, ...totals, openOrders,
-        countedCash: session.countedCash, difference: session.difference, closedAt: session.closedAt,
+        countedCash: session.countedCash, ...cashDifference("difference", session.difference), closedAt: session.closedAt,
         printJobs: [await buildSessionSlip(session.restaurantId, row, totals, cash)],
     };
 };

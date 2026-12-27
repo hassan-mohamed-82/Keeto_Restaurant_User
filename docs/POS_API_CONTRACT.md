@@ -449,7 +449,13 @@ Request:
 Response:
 
 ```json
-{ "id": "id…", "previousBalance": "375.00", "balance": "395.00", "difference": "20.00" }
+{
+  "id": "id…",
+  "previousBalance": "375.00",
+  "balance": "395.00",
+  "difference": "20.00",
+  "differenceType": "over"
+}
 ```
 
 **GET `/restaurant/FinancialAccount/transactions`**: Get all movements. Filters: startDate, endDate, branchId, cashierId (POS), financialAccountId, type, page, limit. type is opening_balance, sale, refund, delivery_cash, cash_in, cash_out, expense, expense_reversal, transfer_in, transfer_out, adjustment or platform_payment.
@@ -2480,9 +2486,11 @@ Response:
   "sessions": 0,
   "openSessions": 0,
   "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
   "expectedCash": "0.00",
   "countedCash": "0.00",
   "cashDifference": "0.00",
+  "cashDifferenceType": "balanced",
   "sales": {
     "count": 0,
     "gross": "0.00",
@@ -2873,7 +2881,8 @@ Response:
     "overtimeMinutes": 10,
     "branchId": "b1…",
     "sessionsCount": 2,
-    "cashDifference": "-15.00",
+    "cashDifference": "15.00",
+    "cashDifferenceType": "shortage",
     "printJobs": [
       {
         "printerId": null,
@@ -3065,6 +3074,7 @@ Response:
     "cashierShiftId": "cs8…",
     "openingCash": "500.00",
     "openingDifference": "0.00",
+    "openingDifferenceType": "balanced",
     "openedAt": "2026-12-14T06:00:00Z"
   }
 }
@@ -3115,7 +3125,8 @@ Response:
   "overtimeMinutes": 10,
   "branchId": "b1…",
   "sessionsCount": 2,
-  "cashDifference": "-15.00",
+  "cashDifference": "15.00",
+  "cashDifferenceType": "shortage",
   "printJobs": [
     {
       "printerId": null,
@@ -3168,7 +3179,7 @@ Response:
 
 #### POST `/sessions/open`
 
-**Open another session.** Not needed for the first one: /shifts/start opens it. Use it for a second POS, or after closing a session in the same shift. Belongs to the shift the cashier started. Can be called again while another session is open, with a different cash point. If the counted opening cash differs from the POS account, the difference is saved in openingDifference and in the ledger.
+**Open another session.** Not needed for the first one: /shifts/start opens it. Use it for a second POS, or after closing a session in the same shift. Belongs to the shift the cashier started. Can be called again while another session is open, with a different cash point. If the counted opening cash differs from the POS account, the gap is returned in openingDifference, with openingDifferenceType over, shortage or balanced, and saved in the ledger.
 
 Request:
 
@@ -3188,6 +3199,7 @@ Response:
   "cashierShiftId": "cs8…",
   "openingCash": "500.00",
   "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
   "openedAt": "2026-12-14T06:01:00Z"
 }
 ```
@@ -3240,6 +3252,7 @@ Response:
     "cashAccountId": "fa1…",
     "opening": "500.00",
     "openingDifference": "0.00",
+    "openingDifferenceType": "balanced",
     "cashSales": "8880.00",
     "deliveryCashCollected": "220.00",
     "cashIn": "0.00",
@@ -3251,6 +3264,7 @@ Response:
   "openOrders": [ { "id": "9d2…", "dailyOrderNumber": 19, "tableNumber": "T5", "totalAmount": "640.00" } ],
   "countedCash": null,
   "difference": null,
+  "differenceType": null,
   "closedAt": null,
   "printJobs": [
     {
@@ -3267,7 +3281,7 @@ Plus all the **Sales fields** (section 3.0).
 
 #### POST `/sessions/:id/close`
 
-**Close with a cash count.** The answer is the Z report of the session: the same sales fields as the summary, and a slip to print. Compares the counted cash with the POS cash account and saves the difference in the ledger. The cash stays in the drawer for the next session. The shift stays open. Cash still with drivers does not block closing: uncollectedDelivery shows it, and any later session of the branch can collect it. Open tables of this session do block it: send leaveOpenOrders: true to hand them over, and any other session takes their payment.
+**Close with a cash count.** The answer is the Z report of the session: the same sales fields as the summary, and a slip to print. Compares the counted cash with the POS cash account and saves the difference in the ledger. difference is never negative: differenceType says over, shortage (عجز) or balanced. The cash stays in the drawer for the next session. The shift stays open. Cash still with drivers does not block closing: uncollectedDelivery shows it, and any later session of the branch can collect it. Open tables of this session do block it: send leaveOpenOrders: true to hand them over, and any other session takes their payment.
 
 Request:
 
@@ -3291,6 +3305,7 @@ Response:
     "cashAccountId": "fa1…",
     "opening": "500.00",
     "openingDifference": "0.00",
+    "openingDifferenceType": "balanced",
     "cashSales": "8880.00",
     "deliveryCashCollected": "220.00",
     "cashIn": "0.00",
@@ -3301,7 +3316,8 @@ Response:
   },
   "openOrders": [],
   "countedCash": "9435.00",
-  "difference": "-15.00",
+  "difference": "15.00",
+  "differenceType": "shortage",
   "closedAt": "2026-12-14T14:05:00Z",
   "printJobs": [
     {
@@ -4521,9 +4537,11 @@ Response:
   "sessions": 2,
   "openSessions": 0,
   "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
   "expectedCash": "714.16",
   "countedCash": "709.16",
-  "cashDifference": "-5.00",
+  "cashDifference": "5.00",
+  "cashDifferenceType": "shortage",
   "byCashier": [
     {
       "cashierManId": "cm2…",
@@ -4535,9 +4553,11 @@ Response:
       "orders": 5,
       "sales": "308.26",
       "openingDifference": "0.00",
+      "openingDifferenceType": "balanced",
       "expectedCash": "575.08",
       "countedCash": "570.08",
-      "cashDifference": "-5.00"
+      "cashDifference": "5.00",
+      "cashDifferenceType": "shortage"
     }
   ],
   "sessionList": [
@@ -4558,9 +4578,11 @@ Response:
       "sales": { "count": 5, "gross": "333.34", "refunded": "25.08", "net": "308.26" },
       "openingCash": "500.00",
       "openingDifference": "0.00",
+      "openingDifferenceType": "balanced",
       "expectedCash": "575.08",
       "countedCash": "570.08",
-      "cashDifference": "-5.00"
+      "cashDifference": "5.00",
+      "cashDifferenceType": "shortage"
     }
   ],
   "printJobs": [

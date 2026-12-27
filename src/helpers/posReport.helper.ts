@@ -9,7 +9,7 @@ import {
 } from "../models/schema";
 import { BadRequest } from "../Errors";
 import { getDailyOrderResetStart } from "./getNextDailyOrderNumber";
-import { fromCents, toCents } from "./money.helper";
+import { cashDifference, fromCents, toCents, type DifferenceType } from "./money.helper";
 import { printHeader, type PrintLine } from "./posOrder.helper";
 import { sessionNumber } from "./posSession.helper";
 import { posDetailsJoin } from "./posOrderDetails.helper";
@@ -170,8 +170,8 @@ export const buildPosReport = async (where: SQL | undefined) => {
             id: s.id, number: sessionNumber(s.number), status: s.status, branchId: s.branchId, branchName: r.branchName,
             cashPointId: s.cashierId, cashPointName: r.posName, cashierManId: s.cashierManId, cashierName: r.cashierName || r.userName,
             cashierShiftId: s.cashierShiftId, shiftName: r.shiftName, openedAt: s.openedAt, closedAt: s.closedAt,
-            sales: money(bySession.get(s.id)), openingCash: s.openingCash, openingDifference: s.openingDifference,
-            expectedCash: s.status === "open" ? r.balance ?? "0.00" : s.expectedCash!, countedCash: s.countedCash, cashDifference: s.difference,
+            sales: money(bySession.get(s.id)), openingCash: s.openingCash, ...cashDifference("openingDifference", s.openingDifference),
+            expectedCash: s.status === "open" ? r.balance ?? "0.00" : s.expectedCash!, countedCash: s.countedCash, ...cashDifference("cashDifference", s.difference),
         })),
         totals: {
             sales: {
@@ -196,15 +196,18 @@ export const buildPosReport = async (where: SQL | undefined) => {
 export type PosReport = Awaited<ReturnType<typeof buildPosReport>>;
 export type ReportSession = PosReport["sessions"][number];
 
+/** Back to a signed amount, so a shortage and an over can be added up. */
+const signed = (amount: string | null, type: DifferenceType | null) => (amount && type === "shortage" ? `-${amount}` : amount);
+
 /** Adds up the sessions of one cashier, shift, branch or day. */
 export const sumSessions = (sessions: ReportSession[]) => {
     const sum = (pick: (s: ReportSession) => string | null) => fromCents(sessions.reduce((t, s) => t + toCents(pick(s) ?? "0"), 0));
     const open = sessions.filter((s) => s.status === "open").length;
     return {
         sessions: sessions.length, openSessions: open, orders: sessions.reduce((t, s) => t + s.sales.count, 0), sales: sum((s) => s.sales.net),
-        openingDifference: sum((s) => s.openingDifference), expectedCash: sum((s) => s.expectedCash),
+        ...cashDifference("openingDifference", sum((s) => signed(s.openingDifference, s.openingDifferenceType))), expectedCash: sum((s) => s.expectedCash),
         // لا يوجد عد كامل قبل قفل كل الجلسات
-        countedCash: open ? null : sum((s) => s.countedCash), cashDifference: sum((s) => s.cashDifference),
+        countedCash: open ? null : sum((s) => s.countedCash), ...cashDifference("cashDifference", sum((s) => signed(s.cashDifference, s.cashDifferenceType))),
     };
 };
 
@@ -215,6 +218,10 @@ export const groupSessions = <T extends object>(sessions: ReportSession[], key: 
 };
 
 const row = (label: string, value: string | number): PrintLine => ({ text: `${label}  ${value}` });
+const DIFFERENCE_NAMES: Record<DifferenceType, string> = { over: "Cash over", shortage: "Cash shortage", balanced: "Cash difference" };
+/** "Cash shortage  15.00" */
+const differenceText = (d: { cashDifference: string | null; cashDifferenceType: DifferenceType | null }) =>
+    `${DIFFERENCE_NAMES[d.cashDifferenceType ?? "balanced"]}  ${d.cashDifference ?? "-"}`;
 const heading = (text: string): PrintLine => ({ text, bold: true });
 const at = (d: Date) => dayjs(d).tz(TIMEZONE).format("YYYY-MM-DD HH:mm");
 const TYPE_NAMES: Record<string, string> = { takeaway: "Takeaway", delivery: "Delivery", dine_in: "Dine in" };
@@ -254,18 +261,18 @@ export const buildSessionSlip = async (
     ...(toCents(cash.cashIn) ? [row("Cash in", cash.cashIn)] : []), ...(toCents(cash.cashOut) ? [row("Cash out", `-${cash.cashOut}`)] : []),
     ...(toCents(cash.refunds) ? [row("Refunds", `-${cash.refunds}`)] : []), ...(toCents(cash.other) ? [row("Other", cash.other)] : []),
     row("Expected", cash.expected ?? "0.00"),
-    ...(s.countedCash !== null ? [row("Counted", s.countedCash), { text: `Difference  ${s.cashDifference}`, bold: true, size: 2 }] : []),
+    ...(s.countedCash !== null ? [row("Counted", s.countedCash), { text: differenceText(s), bold: true, size: 2 }] : []),
 ]);
 
-const cashierLines = (rows: { name: string; expectedCash: string; countedCash: string | null; cashDifference: string; sales: string }[]) =>
-    rows.flatMap((c) => [heading(c.name), row("Sales", c.sales), row("Expected cash", c.expectedCash), row("Counted", c.countedCash ?? "-"), row("Difference", c.cashDifference)]);
+const cashierLines = (rows: { name: string; expectedCash: string; countedCash: string | null; cashDifference: string; cashDifferenceType: DifferenceType | null; sales: string }[]) =>
+    rows.flatMap((c) => [heading(c.name), row("Sales", c.sales), row("Expected cash", c.expectedCash), row("Counted", c.countedCash ?? "-"), { text: differenceText(c) }]);
 
 export const buildDaySlip = async (
     restaurantId: string, branchId: string, date: string, totals: PosReport["totals"], openSessions: number,
-    byCashier: Parameters<typeof cashierLines>[0], cashDifference: string
+    byCashier: Parameters<typeof cashierLines>[0], total: Parameters<typeof differenceText>[0]
 ) => slip(restaurantId, branchId, "z_report", [
     { text: `Z REPORT  ${date}`, bold: true, size: 2 }, ...(openSessions ? [heading(`NOT FINAL - ${openSessions} open sessions`)] : []),
-    ...salesLines(totals), heading("CASHIERS"), ...cashierLines(byCashier), { text: `Cash difference  ${cashDifference}`, bold: true, size: 2 },
+    ...salesLines(totals), heading("CASHIERS"), ...cashierLines(byCashier), { text: differenceText(total), bold: true, size: 2 },
 ]);
 
 /** What a cashier sold in the shift they just closed. */
@@ -274,8 +281,8 @@ export const buildShiftReport = async (restaurantId: string, branchId: string, c
     const sum = sumSessions(sessions);
     const printJobs = [await slip(restaurantId, branchId, "shift_report", [
         { text: "SHIFT REPORT", bold: true, size: 2 }, { text: [sessions[0]?.shiftName, sessions[0]?.cashierName].filter(Boolean).join("  ") },
-        ...salesLines(totals), ...sessions.flatMap((s) => [heading(`${s.number}  ${s.cashPointName}`), row("Expected cash", s.expectedCash), row("Counted", s.countedCash ?? "-"), row("Difference", s.cashDifference ?? "-")]),
-        { text: `Cash difference  ${sum.cashDifference}`, bold: true, size: 2 },
+        ...salesLines(totals), ...sessions.flatMap((s) => [heading(`${s.number}  ${s.cashPointName}`), row("Expected cash", s.expectedCash), row("Counted", s.countedCash ?? "-"), { text: differenceText(s) }]),
+        { text: differenceText(sum), bold: true, size: 2 },
     ])];
     return { ...totals, printJobs };
 };
