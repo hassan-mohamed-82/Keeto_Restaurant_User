@@ -47,7 +47,7 @@ Admin setup → Login → Bootstrap + menu → Start shift (opens the session)
 | 1 | `POST /auth/login` | Cashier sends `identifier` (phone, userName or email) and password. This does not start the shift |
 | 2 | `GET /bootstrap` | Loads order types, platforms, shifts, cash desks, payment accounts, printers |
 | 3 | `GET /menu` | Loads products with POS prices. Load it again when the socket sends `menu.updated`, and when the socket reconnects |
-| 4 | `POST /shifts/start` | Cashier chooses the cash desk and enters the opening cash. **The server picks the shift by the time now**, and opens the session too. A shift can start early, by its `maxStartTime` minutes (30, 60…). If two shifts fit, the one that starts later is used |
+| 4 | `POST /shifts/start` | Cashier chooses the cash desk and enters the opening cash. **The server picks the shift by the time now**, or the cashier sends `shiftId` to choose one whose time is open (`canStart` in `/bootstrap`). It opens the session too. A shift can start early, by its `maxStartTime` minutes (30, 60…). If two shifts fit, the one that starts later is used |
 | 5 | `GET /sessions/current` | Lists my open sessions |
 | 6 | `POST /sessions/open` | Only to work on another POS too, or to open again after closing a session |
 
@@ -73,7 +73,7 @@ create cart → (print check) → checkout + pay → kitchen → ready → compl
 
 **A mistake after payment?** `POST /orders/:id/cancel` stops the order, then `POST /orders/:id/refund` returns the money. A completed order can be refunded too, fully or by item.
 
-**The customer needs to wait?** `POST /carts/:id/hold` saves the cart and frees the screen. Later, `GET /carts/held` shows the waiting carts, `GET /carts/:id` opens one, and the cashier continues from step 2 or 4 on any terminal.
+**The customer needs to wait?** `POST /carts/:id/hold` saves the cart and frees the screen. Later, `GET /carts/held` shows the waiting carts, `GET /carts/:id` opens one with the items inside it, and the cashier continues from step 2 or 4 on any terminal.
 
 ## 5. Takeaway from a platform (Talabat)
 

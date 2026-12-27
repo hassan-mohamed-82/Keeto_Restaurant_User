@@ -6,7 +6,7 @@ import { cashierMen, cashierShifts, posSessions, shifts } from "../../models/sch
 import { ConflictError, ForbiddenError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { cashDifference, fromCents, toCents } from "../../helpers/money.helper";
-import { findShiftForNow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { findShiftForNow, presentShiftTimes } from "../../helpers/shiftTime.helper";
 import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
 import { openFirstSession } from "./sessions";
 import { getCashier } from "../../middlewares/cashierAuth";
@@ -16,8 +16,8 @@ import type { DbTx } from "../../helpers/financialLedger.helper";
 // وردية الكاشير على الـ POS. إدارة الورديات نفسها في controllers/admin/shifts.ts
 const shiftNotStarted = () => new ConflictError("Start a shift first", { reason: "SHIFT_NOT_STARTED" });
 
-// POST /shifts/start  { cashPointId?, openingCash? }
-// الكاشير لا يختار الوردية: السيرفر يحددها من وقت الفتح
+// POST /shifts/start  { shiftId?, cashPointId?, openingCash? }
+// بدون shiftId السيرفر يحدد الوردية من وقت الفتح. ومعه: لازم وقتها يكون مفتوح (من maxStartTime قبل بدايتها حتى نهايتها)
 // يبدأ الوردية ويفتح جلسة الدرج معاً: لو الجلسة لم تفتح، الوردية لا تبدأ
 export const startShift = async (req: Request, res: Response) => {
     const cashier = getCashier(res);
@@ -35,14 +35,16 @@ export const startShift = async (req: Request, res: Response) => {
 
         const branchShifts = await tx.select().from(shifts)
             .where(and(eq(shifts.branchId, cashier.branchId), eq(shifts.status, "active")));
-        const found = findShiftForNow(branchShifts, now);
+        const { shiftId } = req.body;
+        const chosen = shiftId ? branchShifts.find((s) => s.id === shiftId) : undefined;
+        const found = findShiftForNow(shiftId ? (chosen ? [chosen] : []) : branchShifts, now);
         if (!found) {
-            throw new ForbiddenError("There is no shift at this time", {
+            const message = !shiftId ? "There is no shift at this time"
+                : !chosen ? "This shift is not active in your branch"
+                    : `${chosen.name} can be started from ${presentShiftTimes(chosen).canStartFrom} to ${chosen.to.slice(0, 5)}`;
+            throw new ForbiddenError(message, {
                 reason: "SHIFT_NOT_AVAILABLE",
-                shifts: branchShifts.map((s) => ({
-                    name: s.name, startTime: s.from.slice(0, 5), endTime: s.to.slice(0, 5),
-                    maxStartTime: s.maxStartTime ? timeToMinutes(s.maxStartTime) : 0,
-                })),
+                shifts: branchShifts.map((s) => ({ id: s.id, name: s.name, ...presentShiftTimes(s, now) })),
             });
         }
         const { shift, endAt } = found;

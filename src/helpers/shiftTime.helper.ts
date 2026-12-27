@@ -40,8 +40,22 @@ export const getShiftWindow = (
     return null;
 };
 
+/** "16:00" with 30 minutes early -> "15:30". Can fall on the day before (00:15 -> 23:45). */
+const earliestStart = (shift: { from: string; maxStartTime?: string | null }) => {
+    const early = shift.maxStartTime ? timeToMinutes(shift.maxStartTime) : 0;
+    return minutesToTime((timeToMinutes(shift.from) - early + 1440) % 1440).slice(0, 5);
+};
+
+/** Times of a shift for the POS, and whether a cashier can start it `now`. */
+export const presentShiftTimes = (shift: { from: string; to: string; maxStartTime?: string | null }, now: Date = new Date()) => ({
+    startTime: shift.from.slice(0, 5), endTime: shift.to.slice(0, 5),
+    maxStartTime: shift.maxStartTime ? timeToMinutes(shift.maxStartTime) : 0,
+    canStartFrom: earliestStart(shift),
+    canStart: getShiftWindow(shift, now) !== null,
+});
+
 /**
- * The shift that starts if a cashier begins `now`. The cashier never chooses it.
+ * The shift that starts if a cashier begins `now` without choosing one.
  * When two fit (one still running, the next open early by maxStartTime), the one that starts
  * later wins: whoever comes at 15:45 is there for the 16:00 shift.
  */

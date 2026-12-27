@@ -2577,9 +2577,17 @@ Response:
       "unitPrice": "115.00",
       "lineTotal": "230.00",
       "available": true,
-      "variations": [ { "variationId": "v1…", "optionIds": [ "o3…" ] } ],
-      "addons": [ { "addonId": "ad7…", "quantity": 1 } ],
+      "variations": [
+        {
+          "variationId": "v1…",
+          "optionIds": [ "o3…" ],
+          "name": "Size",
+          "options": [ { "optionId": "o3…", "name": "Large" } ]
+        }
+      ],
+      "addons": [ { "addonId": "ad7…", "quantity": 1, "name": "Extra garlic" } ],
       "noteItemIds": [ "n4…" ],
+      "noteItems": [ { "id": "n4…", "name": "Well done" } ],
       "note": "No onion"
     }
   ],
@@ -2905,7 +2913,7 @@ Branch setup and menu. The menu is cached on the server, and bootstrap is read f
 
 #### GET `/bootstrap`
 
-**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart is true for the shift that starts if the cashier begins now, at most one. It is for display: the cashier does not choose. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
+**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart is true for every shift the cashier can start now; two close shifts can both be true. canStartFrom is the earliest time it can start. isDefault marks the one the server picks when shiftId is not sent, at most one. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
 
 Response:
 
@@ -2964,7 +2972,9 @@ Response:
       "startTime": "08:00",
       "endTime": "16:00",
       "maxStartTime": 30,
-      "canStart": true
+      "canStartFrom": "07:30",
+      "canStart": true,
+      "isDefault": true
     }
   ]
 }
@@ -3043,12 +3053,12 @@ Many cashiers can work the same shift. Each one starts it for themselves, has th
 
 #### POST `/shifts/start`
 
-**Start the shift and open the first session.** The cashier does not choose the shift: the server picks the active shift of the branch whose time is now, from maxStartTime minutes before startTime until endTime. If two fit, the one that starts later wins: with maxStartTime 30, a cashier who begins at 15:45 gets the 16:00 shift, not the one ending at 16:00. Starting early does not change the end time. It also opens the drawer session in the same call. cashPointId can be left out when the branch has only one active POS. openingCash is the counted cash; left out, it is the cash the POS holds now. If the session can not open, the shift does not start.
+**Start the shift and open the first session.** shiftId is optional. Without it, the server picks the active shift of the branch whose time is now, from maxStartTime minutes before startTime until endTime. With it, the same time rule is checked on that shift: the evening shift is refused while only the morning one can start, and accepted from its canStartFrom. The answer to a refusal lists the shifts with canStartFrom and canStart. If two fit and shiftId is not sent, the one that starts later wins: with maxStartTime 30, a cashier who begins at 15:45 gets the 16:00 shift, not the one ending at 16:00. Starting early does not change the end time. It also opens the drawer session in the same call. cashPointId can be left out when the branch has only one active POS. openingCash is the counted cash; left out, it is the cash the POS holds now. If the session can not open, the shift does not start.
 
 Request:
 
 ```json
-{ "cashPointId": "c1…", "openingCash": "500.00" }
+{ "shiftId": "sh1…", "cashPointId": "c1…", "openingCash": "500.00" }
 ```
 
 Response:
@@ -3661,7 +3671,7 @@ Response:
 
 #### GET `/carts/:id`
 
-**Open a cart.** Used to open a held cart. Prices are checked again, and warnings say what changed: PRICE_CHANGED, FOOD_UNAVAILABLE or COUPON_INVALID. Opening it changes nothing, so it stays in the held list until someone edits it or checks out.
+**Open a cart.** Used to open a held cart from GET /carts/held and see the items inside it, with the names of the choices, add-ons and notes. An item that is no longer sold keeps its name, but the names of its choices are null. Prices are checked again, and warnings say what changed: PRICE_CHANGED, FOOD_UNAVAILABLE or COUPON_INVALID. Opening it changes nothing, so it stays in the held list until someone edits it or checks out.
 
 Response is the **Cart object** (section 3.0), with:
 
@@ -4625,7 +4635,7 @@ Plus all the **Sales fields** (section 3.0).
 | 409 | `CUSTOMER_BLOCKED` | The restaurant or Keeto blocked this customer | Ask the admin |
 | 409 | `CUSTOMER_HAS_ACCOUNT` | Changing data the customer saved online | Add a new address instead |
 | 409 | `DRIVER_REQUIRED` | Sending a delivery out without a driver | Open the driver list |
-| 403 | `SHIFT_NOT_AVAILABLE` | No active shift of the branch fits the time now. Lists the shifts with their times | Show when the next shift opens |
+| 403 | `SHIFT_NOT_AVAILABLE` | No active shift fits the time now, or the shiftId sent can not start now. Lists the shifts with id, times, canStartFrom and canStart | Show the shifts with canStart, or when the next one opens |
 | 409 | `SHIFT_ALREADY_STARTED` | The cashier already has an open shift | Continue the returned shift |
 | 409 | `SHIFT_NOT_STARTED` | Opening a session before starting a shift | Show the start shift screen |
 | 409 | `SESSION_STILL_OPEN` | Logout while a session is open | Close the session first |

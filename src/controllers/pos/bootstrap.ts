@@ -7,7 +7,7 @@ import {
 import { NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { formatBranchModules } from "../../helpers/branchModules.helper";
-import { findShiftForNow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { findShiftForNow, presentShiftTimes } from "../../helpers/shiftTime.helper";
 import { parseJsonArray } from "../../helpers/localization.helper";
 import { getCashier } from "../../middlewares/cashierAuth";
 
@@ -75,10 +75,10 @@ export const getBootstrap = async (_req: Request, res: Response) => {
             captains: active.includes("dine_in") ? captains.map((c) => ({ ...c, hallIds: parseJsonArray(c.hallIds) })) : [],
             shifts: shiftRows.map((s) => ({
                 id: s.id, name: s.name, nameAr: s.nameAr, nameFr: s.nameFr,
-                startTime: s.from.slice(0, 5), endTime: s.to.slice(0, 5),
-                maxStartTime: s.maxStartTime ? timeToMinutes(s.maxStartTime) : 0,
-                // الوردية التي ستبدأ لو ضغط الكاشير الآن (واحدة على الأكثر)
-                canStart: s.id === currentShiftId,
+                // canStart: يقدر يختارها الآن (ممكن أكثر من واحدة لو ورديتين متقاربتين)
+                ...presentShiftTimes(s, now),
+                // التي ستبدأ لو لم يرسل shiftId (واحدة على الأكثر)
+                isDefault: s.id === currentShiftId,
             })),
         },
     });

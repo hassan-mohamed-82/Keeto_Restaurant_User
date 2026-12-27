@@ -3908,7 +3908,7 @@
                     "bootstrap"
                   ]
                 },
-                "description": "Modules, platforms, shifts (canStart), cash points, accounts and printers of the cashier's branch. canStart marks the shift that starts now. Choose cashPointId from it."
+                "description": "Modules, platforms, shifts (canStart), cash points and accounts of the cashier's branch. canStart marks the shifts that can start now, isDefault the one the server picks. Choose cashPointId from it."
               },
               "response": []
             },
@@ -4010,7 +4010,7 @@
                     "start"
                   ]
                 },
-                "description": "The server picks the shift by the time now. cashPointId can be left out when the branch has one active POS. Without openingCash, the cash the POS holds now is used."
+                "description": "Without shiftId, the server picks the shift by the time now. Send shiftId to choose one with canStart true in Load the POS. cashPointId can be left out when the branch has one active POS. Without openingCash, the cash the POS holds now is used."
               },
               "response": []
             },
@@ -4409,7 +4409,7 @@
               "response": []
             },
             {
-              "name": "Open a cart",
+              "name": "Open a held cart with its items",
               "event": [
                 {
                   "listen": "test",
