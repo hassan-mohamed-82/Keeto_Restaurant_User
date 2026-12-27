@@ -12,6 +12,7 @@ import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 import type { DbTx } from "../../helpers/financialLedger.helper";
 import { getNextDailyOrderNumber } from "../../helpers/getNextDailyOrderNumber";
 import { extractLang, getLocalizedName, type Language } from "../../helpers/localization.helper";
+import { findCashPaymentMethodId } from "../../helpers/cashPaymentMethod.helper";
 import { fromCents, toCents } from "../../helpers/money.helper";
 import { loadPosModule } from "../../helpers/posCatalog.helper";
 import { assertNotBlocked, findCustomer, presentAddress, resolveZone, visibleAddresses } from "../../helpers/posDelivery.helper";
@@ -505,7 +506,7 @@ export const checkoutCart = async (req: Request, res: Response) => {
                 } as any,
             } : {}),
             // تطبيق السائق وتقارير الكاش يعرفون الدفع عند الاستلام من هنا
-            paymentMethod: onDelivery ? "cash" : null,
+            paymentMethod: onDelivery ? await findCashPaymentMethodId(tx) : null,
             taxAmount: fromCents(priced.tax), includedTaxAmount: fromCents(priced.includedTax), taxDetails: priced.taxLines,
             totalAmount: fromCents(priced.total),
             status: "accepted", statusChangedAt: now, paymentStatus: isDue || onDelivery ? null : "paid",

@@ -95,11 +95,12 @@ find customer → cart with address → checkout → kitchen → driver → out 
 | 3 | `POST /carts` | Sends customer, address and items. The total includes the delivery fee |
 | 4 | `POST /carts/:id/checkout` | Creates the order. Payment can wait (cash on delivery) |
 | 5 | `PATCH /orders/:id/status` | `preparing`, then `ready` when the kitchen finishes |
-| 6 | `GET /delivery-men`, then `POST /orders/:id/assign` | Gives the order to a driver |
+| 6 | `GET /delivery-men`, then `POST /orders/:id/assign` | Gives the order to a driver. Many orders at once: `POST /delivery-men/assign-orders` |
 | 7 | Driver app, or `PATCH /orders/:id/status` | `out_for_delivery`, then `delivered` |
-| 8 | `POST /orders/:id/collect-cash` | Driver returns the cash. It enters the drawer and the order is completed |
+| 8 | `GET /delivery-men/collect-cash` | Shows the cash each driver still has, order by order |
+| 9 | `POST /delivery-men/collect-cash` | Driver returns the cash of one or many orders. It enters the drawer's cash account, and each order becomes paid and completed. For one order with less cash than the total: `POST /orders/:id/collect-cash` with a note |
 
-**Already paid?** The order is completed when it is delivered. Skip step 8.
+**Already paid?** Card, wallet or cash at checkout makes the order `paid` at once. It is completed when it is delivered, and never shows in the driver's cash. Skip steps 8 and 9.
 
 **No location for the address?** `GET /delivery/zones` lists the zones, and the address is saved with a `zoneId`.
 

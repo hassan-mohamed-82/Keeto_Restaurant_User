@@ -1545,6 +1545,40 @@
           "response": []
         },
         {
+          "name": "Assign many orders to a driver",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deliveryManId\": \"{{deliveryManId}}\",\n  \"orderIds\": [\n    \"{{orderId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pos/delivery-men/assign-orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pos",
+                "delivery-men",
+                "assign-orders"
+              ]
+            },
+            "description": "Up to 50 orders. All of them are assigned, or none. cashToCollect is what the driver must bring back."
+          },
+          "response": []
+        },
+        {
           "name": "Delivery preparing",
           "request": {
             "method": "PATCH",
@@ -1683,6 +1717,82 @@
           "response": []
         },
         {
+          "name": "Cash with the drivers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pos/delivery-men/collect-cash?deliveryManId={{deliveryManId}}&status=pending",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pos",
+                "delivery-men",
+                "collect-cash"
+              ],
+              "query": [
+                {
+                  "key": "deliveryManId",
+                  "value": "{{deliveryManId}}",
+                  "description": "One driver",
+                  "disabled": false
+                },
+                {
+                  "key": "status",
+                  "value": "pending",
+                  "description": "pending (default) or collected",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Cash on delivery orders grouped by driver. Orders already paid by card are not in it."
+          },
+          "response": []
+        },
+        {
+          "name": "Collect cash of many orders",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-Session-Id",
+                "value": "{{sessionId}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deliveryManId\": \"{{deliveryManId}}\",\n  \"orderIds\": [\n    \"{{orderId}}\"\n  ],\n  \"note\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pos/delivery-men/collect-cash",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pos",
+                "delivery-men",
+                "collect-cash"
+              ]
+            },
+            "description": "The driver hands over the cash of several orders at once. It enters the cash account of your open session, and each order becomes paid and completed. All of them, or none."
+          },
+          "response": []
+        },
+        {
           "name": "Collect cash from the driver",
           "request": {
             "method": "POST",
@@ -1721,7 +1831,40 @@
                 "collect-cash"
               ]
             },
-            "description": "Without amount, the whole total is collected. Less than the total needs a note."
+            "description": "One order. Without amount, the whole total is collected. Less than the total needs a note."
+          },
+          "response": []
+        },
+        {
+          "name": "Cash already collected from drivers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pos/delivery-men/collect-cash?deliveryManId={{deliveryManId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pos",
+                "delivery-men",
+                "collect-cash"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "collected",
+                  "disabled": true
+                },
+                {
+                  "key": "deliveryManId",
+                  "value": "{{deliveryManId}}",
+                  "description": "One driver",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "The last 100 orders."
           },
           "response": []
         }

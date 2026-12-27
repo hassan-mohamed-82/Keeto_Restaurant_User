@@ -76,6 +76,7 @@ import {
     ORDER_SOURCE_LABELS,
 } from "../../services/ordersReportPdfService";
 import { isPosOrder } from "../../helpers/posOrderDetails.helper";
+import { withPosPayment } from "../../helpers/posPaymentLabel.helper";
 
 export {
     resolveZoneFromCoords,
@@ -238,7 +239,7 @@ export const getRestaurantOrders = async (req: Request, res: Response) => {
         .orderBy(desc(orders.createdAt));
 
     const restaurantOrders = await Promise.all(
-        rawRestaurantOrders.map(async (o) => {
+        (await withPosPayment(rawRestaurantOrders)).map(async ({ posDriverCash: _pos, ...o }) => {
             let shippingAddressData: any = o.shippingAddress;
             if (typeof shippingAddressData === "string") {
                 try {
@@ -526,7 +527,7 @@ export const getOrdersByStatus = async (
         .orderBy(desc(orders.createdAt));
 
     const result = await Promise.all(
-        rawResult.map(async (o) => {
+        (await withPosPayment(rawResult)).map(async ({ posDriverCash: _pos, ...o }) => {
             let shippingAddressData: any = o.shippingAddress;
             if (typeof shippingAddressData === "string") {
                 try {
@@ -1033,6 +1034,10 @@ export const getRestaurantOrderById = async (req: Request, res: Response) => {
         } catch (error) {
             console.error("Error fetching payment method:", error);
         }
+    }
+    if (!pmDetails.name) {
+        const [pos] = await withPosPayment([{ id: orderDetail.order.id, paymentMethodName: null, paymentMethodNameAr: null }]);
+        pmDetails = { ...pmDetails, name: pos.paymentMethodName, nameAr: pos.paymentMethodNameAr };
     }
 
     // 5. حساب إجمالي عدد طلبات العميل في هذا المطعم
@@ -1659,6 +1664,10 @@ export const generateOrderInvoicePDF = async (req: Request, res: Response) => {
             console.error("Error fetching payment method for PDF:", error);
         }
     }
+    if (!pmDetails.name) {
+        const [pos] = await withPosPayment([{ id: orderDetail.order.id, paymentMethodName: null, paymentMethodNameAr: null }]);
+        pmDetails = { ...pmDetails, name: pos.paymentMethodName, nameAr: pos.paymentMethodNameAr };
+    }
 
     const paymentName = pmDetails.name || pmDetails.nameAr || "Unknown";
 
@@ -2137,7 +2146,7 @@ export const generateOrdersReportPDF = async (req: Request, res: Response) => {
             orderSourceLabelAr,
             searchLabel: req.query?.search ? String(req.query.search) : undefined,
         },
-        orders: rawOrders,
+        orders: await withPosPayment(rawOrders),
         generatedBy: (req.user as any)?.name || (req.user as any)?.email || (req.user as any)?.type || "Admin",
         lang,
     });

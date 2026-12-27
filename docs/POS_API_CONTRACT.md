@@ -4553,9 +4553,137 @@ Response:
 
 Errors: 404 driver not in this branch, `409 INVALID_TRANSITION`.
 
+#### POST `/delivery-men/assign-orders`
+
+**Assign many orders to a driver.** Up to 50 orders. All are assigned, or none. The same rules as /orders/:id/assign, and the driver gets one push. The orders keep their status; the driver app or the cashier moves them to out_for_delivery. cashToCollect is what the driver must bring back, paidAmount is already paid.
+
+Request:
+
+```json
+{ "deliveryManId": "dm3…", "orderIds": [ "8c1e…", "9d2f…" ] }
+```
+
+Response:
+
+```json
+{
+  "deliveryManId": "dm3…",
+  "deliveryManName": "Hassan",
+  "ordersCount": 2,
+  "cashToCollect": "260.00",
+  "paidAmount": "180.00",
+  "orders": [
+    {
+      "id": "8c1e…",
+      "orderNumber": "POS-8C1E40A1B2C3",
+      "dailyOrderNumber": 41,
+      "status": "ready",
+      "shippingStatus": "assigned",
+      "totalAmount": "260.00",
+      "paymentStatus": "unpaid"
+    },
+    {
+      "id": "9d2f…",
+      "orderNumber": "POS-9D2F40A1B2C3",
+      "dailyOrderNumber": 42,
+      "status": "ready",
+      "shippingStatus": "assigned",
+      "totalAmount": "180.00",
+      "paymentStatus": "paid"
+    }
+  ]
+}
+```
+
+Errors: 404 driver not in this branch, or order not found, `409 INVALID_TRANSITION` (says which order), `409 ONLINE_ORDER`.
+
+#### GET `/delivery-men/collect-cash`
+
+**Cash with the drivers.** Cash on delivery POS orders of the branch, grouped by driver. Orders paid at checkout are not in it. cashOnHand is the cash of delivered orders, onTheWayCash of orders still out for delivery. With status=collected it lists the last 100 collected orders, and the totals are ordersCount and collectedCash.
+
+| **Query** | **Type** | **Notes** |
+|---|---|---|
+| `deliveryManId` | uuid | Optional. One driver |
+| `status` | enum | pending (default) \| collected |
+
+Response:
+
+```json
+{
+  "summary": {
+    "ordersCount": 1,
+    "cashOnHand": "260.00",
+    "onTheWayCash": "0.00",
+    "totalCash": "260.00"
+  },
+  "deliveryMen": [
+    {
+      "id": "dm3…",
+      "name": "Hassan",
+      "phone": "0111 555 0199",
+      "image": null,
+      "ordersCount": 1,
+      "cashOnHand": "260.00",
+      "onTheWayCash": "0.00",
+      "totalCash": "260.00",
+      "orders": [
+        {
+          "id": "8c1e…",
+          "orderNumber": "POS-8C1E40A1B2C3",
+          "dailyOrderNumber": 41,
+          "status": "delivered",
+          "paymentStatus": "unpaid",
+          "totalAmount": "260.00",
+          "createdAt": "2026-12-14T14:20:00Z",
+          "deliveredAt": "2026-12-14T15:05:00Z",
+          "cashCollectedAt": null,
+          "customerName": "Mona Adel",
+          "customerPhone": "01005550123",
+          "collectedAmount": null
+        }
+      ]
+    }
+  ]
+}
+```
+
+#### POST `/delivery-men/collect-cash`
+
+**Collect cash of many orders.** Header Idempotency-Key required. The driver hands over the full cash of the chosen orders. It enters the cash account of the drawer of the chosen session, one movement per order, and each order becomes paid and completed. All of them, or none. Works on delivered and out_for_delivery. If the driver brings less than an order total, collect that order alone with /orders/:id/collect-cash and a note. Online orders are collected from the admin panel.
+
+Request:
+
+```json
+{ "deliveryManId": "dm3…", "orderIds": [ "8c1e…" ], "note": "" }
+```
+
+Response:
+
+```json
+{
+  "deliveryManId": "dm3…",
+  "ordersCount": 1,
+  "amount": "260.00",
+  "financialAccount": { "id": "fa1…", "name": "Cash - Front counter", "type": "cash" },
+  "orders": [
+    {
+      "id": "8c1e…",
+      "orderNumber": "POS-8C1E40A1B2C3",
+      "dailyOrderNumber": 41,
+      "amount": "260.00",
+      "status": "completed",
+      "paymentStatus": "paid",
+      "cashCollectedAt": "2026-12-14T15:20:00Z"
+    }
+  ]
+}
+```
+
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 WRONG_DRIVER`, `409 CASH_ALREADY_COLLECTED`, `409 ALREADY_PAID`, `409 INVALID_TRANSITION`, `409 ONLINE_ORDER`.
+
 #### POST `/orders/:id/collect-cash`
 
-**Collect cash from the driver.** Header Idempotency-Key required. Adds the cash to the drawer of the chosen session and completes the order. Any session of the branch can collect it. Without amount, the whole order total is collected; less than the total needs a note, and paymentStatus becomes partial. Works on delivered and out_for_delivery.
+**Collect cash of one order.** Header Idempotency-Key required. Adds the cash to the drawer of the chosen session and completes the order. Any session of the branch can collect it. Without amount, the whole order total is collected; less than the total needs a note, and paymentStatus becomes partial. Works on delivered and out_for_delivery.
 
 Request:
 
@@ -4734,6 +4862,7 @@ Plus all the **Sales fields** (section 3.0).
 | 409 | `CART_CHANGED` | Another terminal changed the cart first | Show the returned cart and try again |
 | 409 | `CART_NOT_ACTIVE` | Cart is abandoned or expired | Start a new cart |
 | 409 / 400 | `PHONE_EXISTS` | Another customer already has this phone | Select the returned customer |
+| 409 | `WRONG_DRIVER` | Collecting the cash of an order that is with another driver | Refresh the driver list |
 | 409 | `CASH_ALREADY_COLLECTED` | Collecting the same delivery cash twice | Refresh the order |
 | 422 | `REFERENCE_REQUIRED` | Card, wallet or bank payment without a reference | Ask for the transaction number |
 | 422 | `SPLIT_QUANTITY_MISMATCH` | Split items do not add up to the order | Fix the split |
