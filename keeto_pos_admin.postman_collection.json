@@ -1231,6 +1231,27 @@
           "response": []
         },
         {
+          "name": "Close the whole shift",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/shifts/{{shiftId}}/close",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "shifts",
+                "{{shiftId}}",
+                "close"
+              ]
+            },
+            "description": "Closes this shift of the branch for the day, after every cashier has closed theirs. Refused with CASHIERS_STILL_WORKING, and the list of cashiers, while any of them is still working. Refused with SHIFT_NOT_STARTED if no cashier has worked it. After it, no cashier can start this shift again until its next day."
+          },
+          "response": []
+        },
+        {
           "name": "Delete shift",
           "request": {
             "method": "DELETE",

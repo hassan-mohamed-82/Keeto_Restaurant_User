@@ -11,6 +11,7 @@ import {
     toggleShiftStatus,
     getBranches,
 } from "../../controllers/admin/shifts";
+import { closeBranchShift } from "../../controllers/admin/shiftClosing";
 
 const router = Router();
 
@@ -25,6 +26,7 @@ router.post("/branches", catchAsync(getBranches));
 router.get("/:id", catchAsync(getShiftById));
 router.put("/:id", validate(updateShiftSchema), catchAsync(updateShift));
 router.patch("/:id/toggle-status", catchAsync(toggleShiftStatus));
+router.post("/:id/close", catchAsync(closeBranchShift));
 router.delete("/:id", catchAsync(deleteShift));
 
 export default router;

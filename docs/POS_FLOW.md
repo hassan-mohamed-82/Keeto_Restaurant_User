@@ -154,3 +154,5 @@ Steps 1 to 3 and 5 also return a slip to print in `printJobs`.
 
 **Closing a session and closing the shift are different.** Closing a session counts one drawer. Closing the shift adds up all its sessions. It is refused while a session is still open.
 
+**Closing the whole shift (admin):** `POST /api/restaurant/shifts/:id/close` closes the shift for the day, after **every** cashier has closed theirs. While anyone is still working it is refused with `CASHIERS_STILL_WORKING` and the list of cashiers. After it, no cashier can start that shift until its next day (`isClosed: true` in `/bootstrap`). It returns the total of the shift and of each cashier.
+

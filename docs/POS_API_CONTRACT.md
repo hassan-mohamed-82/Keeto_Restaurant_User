@@ -87,7 +87,7 @@ The app shows `message` to the cashier and uses `details.reason` in its code. A 
 
 ## PART 2: ADMIN SETUP (`/api/restaurant`)
 
-**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, before starting the new code.
+**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, before starting the new code.
 
 ### 2.1 Cashiers who log in: `/cashier-men`
 
@@ -103,7 +103,7 @@ The cashier logs in with the phone, `userName` or email, so each is **unique acr
 
 ### 2.2 Shifts: `/shifts`
 
-Full CRUD plus `PATCH /:id/toggle-status`. The older names `from` and `to` still work.
+Full CRUD plus `PATCH /:id/toggle-status`, and `POST /:id/close` to close the whole shift for the day once every cashier has closed theirs. The older names `from` and `to` still work.
 
 ```json
 { "name": "Morning", "branchId": "b1…", "startTime": "08:00", "endTime": "16:00", "maxStartTime": 30, "status": "active" }
@@ -969,6 +969,81 @@ Response:
 
 ```json
 { "id": "id…", "status": "inactive" }
+```
+
+**POST `/restaurant/shifts/:id/close`**: Close the whole shift. Closes this shift of the branch for the day. No body. Refused with 409 CASHIERS_STILL_WORKING while any cashier still has this shift open; details.cashiers lists them with their open sessions. Each cashier closes their own sessions and shift first. Closing after the end time works too, and closes the last day the shift was worked. After it, no cashier can start this shift until its next day, and /bootstrap shows isClosed: true. It can not be undone. A user limited to one branch can only close shifts of that branch. The other fields are the same as in the POS report. Other refusals: 409 SHIFT_NOT_STARTED (no cashier has worked it) and 409 SHIFT_ALREADY_CLOSED (with closedAt).
+
+Response:
+
+```json
+{
+  "shiftId": "sh1…",
+  "name": "Morning",
+  "branchId": "b1…",
+  "expectedEndAt": "2026-12-14T14:00:00.000Z",
+  "closedAt": "2026-12-14T14:12:00.000Z",
+  "closedBy": "u1…",
+  "sessions": 2,
+  "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
+  "expectedCash": "3500.00",
+  "countedCash": "3485.00",
+  "cashDifference": "15.00",
+  "cashDifferenceType": "shortage",
+  "sales": {
+    "count": 42,
+    "gross": "5180.00",
+    "refunded": "80.00",
+    "net": "5100.00",
+    "discounts": "0.00",
+    "tax": "0.00",
+    "includedTax": "0.00",
+    "deliveryFees": "0.00",
+    "platformDue": "0.00"
+  },
+  "byOrderType": [
+    {
+      "orderType": "takeaway",
+      "count": 42,
+      "gross": "5180.00",
+      "refunded": "80.00",
+      "net": "5100.00"
+    }
+  ],
+  "byPlatform": [],
+  "byFinancialAccount": [
+    {
+      "id": "fa1…",
+      "name": "Cash - POS 1",
+      "type": "cash",
+      "payments": 42,
+      "received": "5180.00",
+      "refunded": "80.00",
+      "net": "5100.00"
+    }
+  ],
+  "refunds": { "count": 1, "amount": "80.00" },
+  "voids": { "count": 0, "amount": "0.00" },
+  "cancelled": { "count": 0, "amount": "0.00" },
+  "openTables": { "count": 0, "amount": "0.00" },
+  "uncollectedDelivery": { "orders": 0, "amount": "0.00" },
+  "byCashier": [
+    {
+      "cashierManId": "cm1…",
+      "name": "Ahmed",
+      "sessions": 2,
+      "openSessions": 0,
+      "orders": 42,
+      "sales": "5100.00",
+      "openingDifference": "0.00",
+      "openingDifferenceType": "balanced",
+      "expectedCash": "3500.00",
+      "countedCash": "3485.00",
+      "cashDifference": "15.00",
+      "cashDifferenceType": "shortage"
+    }
+  ]
+}
 ```
 
 **DELETE `/restaurant/shifts/:id`**: Delete shift. This answer is directly in data.
@@ -2913,7 +2988,7 @@ Branch setup and menu. The menu is cached on the server, and bootstrap is read f
 
 #### GET `/bootstrap`
 
-**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart is true for every shift the cashier can start now; two close shifts can both be true. canStartFrom is the earliest time it can start. isDefault marks the one the server picks when shiftId is not sent, at most one. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
+**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart is true for every shift the cashier can start now; two close shifts can both be true. canStartFrom is the earliest time it can start. isDefault marks the one the server picks when shiftId is not sent, at most one. financialAccounts[].imageUrl is the picture the admin set for the account, or null. isClosed is true when the admin already closed the whole shift for today; it can not be started again until its next day. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
 
 Response:
 
@@ -2956,11 +3031,24 @@ Response:
     {
       "id": "fa1…",
       "name": "Cash - Front counter",
+      "imageUrl": null,
       "type": "cash",
       "requiresReference": false
     },
-    { "id": "fa2…", "name": "CIB card machine", "type": "card", "requiresReference": true },
-    { "id": "fa3…", "name": "Vodafone Cash", "type": "wallet", "requiresReference": true }
+    {
+      "id": "fa2…",
+      "name": "CIB card machine",
+      "imageUrl": "https://…/financialAccounts/cib.webp",
+      "type": "card",
+      "requiresReference": true
+    },
+    {
+      "id": "fa3…",
+      "name": "Vodafone Cash",
+      "imageUrl": "https://…/financialAccounts/vodafone.webp",
+      "type": "wallet",
+      "requiresReference": true
+    }
   ],
   "captains": [ { "id": "cp1…", "name": "Karim", "hallIds": [ "h1…" ] } ],
   "shifts": [
@@ -2974,6 +3062,7 @@ Response:
       "maxStartTime": 30,
       "canStartFrom": "07:30",
       "canStart": true,
+      "isClosed": false,
       "isDefault": true
     }
   ]
@@ -4636,8 +4725,10 @@ Plus all the **Sales fields** (section 3.0).
 | 409 | `CUSTOMER_HAS_ACCOUNT` | Changing data the customer saved online | Add a new address instead |
 | 409 | `DRIVER_REQUIRED` | Sending a delivery out without a driver | Open the driver list |
 | 403 | `SHIFT_NOT_AVAILABLE` | No active shift fits the time now, or the shiftId sent can not start now. Lists the shifts with id, times, canStartFrom and canStart | Show the shifts with canStart, or when the next one opens |
+| 409 | `CASHIERS_STILL_WORKING` | Admin closes a whole shift while cashiers are still working in it. Lists them with their open sessions | Show the list; each cashier closes their own shift |
+| 409 | `SHIFT_ALREADY_CLOSED` | The whole shift was already closed for that day | Show closedAt |
 | 409 | `SHIFT_ALREADY_STARTED` | The cashier already has an open shift | Continue the returned shift |
-| 409 | `SHIFT_NOT_STARTED` | Opening a session before starting a shift | Show the start shift screen |
+| 409 | `SHIFT_NOT_STARTED` | Opening a session before starting a shift, or the admin closes a whole shift that no cashier has worked | Show the start shift screen |
 | 409 | `SESSION_STILL_OPEN` | Logout while a session is open | Close the session first |
 | 409 | `MODULE_INACTIVE` | The order type or platform is switched off | Refresh bootstrap |
 | 409 | `CART_CHANGED` | Another terminal changed the cart first | Show the returned cart and try again |
@@ -4711,7 +4802,7 @@ Each terminal joins the room of its branch after login.
 2. `restaurantId` is inside `restaurant`, and `branchId` is inside `branch`.
 3. `/auth/me` is now `/auth/profile`.
 4. The app doesn't cache the data.
-5. Login does not start the shift, and the cashier does not choose it. `POST /shifts/start` picks the shift whose time is now (if two fit, the one that starts later), starts it and opens the first session in the same call. `POST /shifts/close` or logout closes it. Closing a session does not.
+5. Login does not start the shift, and choosing it is optional. Without `shiftId`, `POST /shifts/start` picks the shift whose time is now (if two fit, the one that starts later), starts it and opens the first session in the same call. `POST /shifts/close` or logout closes it. Closing a session does not.
 6. Customers can be updated with `PUT`, and created with `addresses`.
 7. Held carts have their own endpoint, `GET /carts/held`.
 8. The cart part went from 11 endpoints to 8. A normal order needs 2 calls.

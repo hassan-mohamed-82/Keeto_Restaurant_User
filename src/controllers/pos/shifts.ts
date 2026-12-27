@@ -7,6 +7,7 @@ import { ConflictError, ForbiddenError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { cashDifference, fromCents, toCents } from "../../helpers/money.helper";
 import { findShiftForNow, presentShiftTimes } from "../../helpers/shiftTime.helper";
+import { findClosedShiftIds } from "../../helpers/shiftClosing.helper";
 import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
 import { openFirstSession } from "./sessions";
 import { getCashier } from "../../middlewares/cashierAuth";
@@ -37,14 +38,17 @@ export const startShift = async (req: Request, res: Response) => {
             .where(and(eq(shifts.branchId, cashier.branchId), eq(shifts.status, "active")));
         const { shiftId } = req.body;
         const chosen = shiftId ? branchShifts.find((s) => s.id === shiftId) : undefined;
-        const found = findShiftForNow(shiftId ? (chosen ? [chosen] : []) : branchShifts, now);
+        // وردية قفلها الأدمن اليوم لا تبدأ تاني
+        const closedIds = await findClosedShiftIds(tx, branchShifts, now);
+        const found = findShiftForNow((shiftId ? (chosen ? [chosen] : []) : branchShifts).filter((s) => !closedIds.has(s.id)), now);
         if (!found) {
             const message = !shiftId ? "There is no shift at this time"
                 : !chosen ? "This shift is not active in your branch"
+                    : closedIds.has(chosen.id) ? `${chosen.name} was already closed by the restaurant`
                     : `${chosen.name} can be started from ${presentShiftTimes(chosen).canStartFrom} to ${chosen.to.slice(0, 5)}`;
             throw new ForbiddenError(message, {
                 reason: "SHIFT_NOT_AVAILABLE",
-                shifts: branchShifts.map((s) => ({ id: s.id, name: s.name, ...presentShiftTimes(s, now) })),
+                shifts: branchShifts.map((s) => ({ id: s.id, name: s.name, ...presentShiftTimes(s, now, closedIds.has(s.id)) })),
             });
         }
         const { shift, endAt } = found;
