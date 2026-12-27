@@ -2544,6 +2544,7 @@ export const getSelectData = async (req: Request, res: Response) => {
         { id: "discount_id", name: "Restaurant Discount", nameAr: "خصم المطعم", value: "discount_id" },
         { id: "coupon", name: "Coupon", nameAr: "كوبون خصم", value: "coupon" },
         { id: "first_order_discount", name: "First Order Discount", nameAr: "خصم أول طلب", value: "first_order_discount" },
+        { id: "manual", name: "Manual Discount", nameAr: "خصم يدوي", value: "manual" },
         { id: "free_delivery", name: "Free Delivery", nameAr: "توصيل مجاني", value: "free_delivery" },
         { id: "points", name: "Points Redemption", nameAr: "استبدال نقاط", value: "points" },
     ];

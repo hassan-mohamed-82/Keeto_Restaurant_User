@@ -10,6 +10,7 @@ export const SOCKET_EVENTS = {
     ORDER_ASSIGNED: "order:assigned",
     ORDER_MANUAL_REQUIRED: "order:manual_required",
     ORDER_STATUS_CHANGED: "order:status_changed",
+    ORDER_EDITED: "order:edited",
     DELIVERY_LOCATION_CHANGED: "delivery:location_changed",
     DELIVERY_SHIFT_CHANGED: "delivery:shift_changed",
 
