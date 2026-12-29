@@ -1,7 +1,4 @@
 import { Request, Response } from "express";
-import PDFDocument from "pdfkit";
-import path from "path";
-import fs from "fs";
 import { db } from "../../models/connection";
 import {
     orders, orderItems, food, users, paymentMethods,
@@ -38,7 +35,7 @@ import { BadRequest } from "../../Errors/BadRequest";
 import { NotFound } from "../../Errors/NotFound";
 import { v4 as uuidv4 } from "uuid";
 import { selectReasons } from "../../models/schema/admin/selectReasons";
-import { fixArabicText } from "../../utils/fixArabic";
+import { buildOrderReceiptPDF } from "../../services/orderReceiptPdfService";
 import { sendPushNotification } from "../../utils/notifications";
 import { UnauthorizedError } from "../../Errors";
 import {
@@ -1671,264 +1668,64 @@ export const generateOrderInvoicePDF = async (req: Request, res: Response) => {
 
     const paymentName = pmDetails.name || pmDetails.nameAr || "Unknown";
 
-    // 4. إنشاء الـ PDF بحجم إيصال حراري
-    const doc = new PDFDocument({ margin: 20, size: [250, 600] });
-
-    // تسجيل خط يدعم اللغة العربية بكافة تشكيلاتها
-    const cairoPath = path.join(process.cwd(), 'assets', 'fonts', 'Cairo-Regular.ttf');
-    const fontPath = path.join(process.cwd(), 'assets', 'fonts', 'Arial.ttf');
-    const chosenFontPath = fs.existsSync(cairoPath) ? cairoPath : (fs.existsSync(fontPath) ? fontPath : null);
-
-    if (chosenFontPath) {
-        doc.registerFont('CairoFont', chosenFontPath);
-        doc.font('CairoFont');
-    }
-
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Receipt_${orderDetail.order.dailyOrderNumber}.pdf"`);
-
-    doc.pipe(res);
-
-    // Header
-    const restaurantDisplayName = isAr
-        ? (orderDetail.restaurant?.nameAr || orderDetail.restaurant?.name || 'مطعم')
-        : (orderDetail.restaurant?.name || orderDetail.restaurant?.nameAr || 'Restaurant');
-
-    const branchDisplayName = isAr
-        ? (pdfBranchNameAr || pdfBranchName || '')
-        : (pdfBranchName || pdfBranchNameAr || '');
-
-    doc.fontSize(16).text(fixArabicText(restaurantDisplayName), { align: 'center' });
-    if (branchDisplayName) {
-        doc.fontSize(12).text(fixArabicText(branchDisplayName), { align: 'center' });
-    }
-
-    doc.moveDown(0.5);
-    doc.moveTo(10, doc.y).lineTo(240, doc.y).dash(2, { space: 2 }).stroke();
-    doc.undash();
-    doc.moveDown(0.5);
-
-    // Helpers for RTL / LTR info & total rows
-    const drawInfoRow = (label: string, value: string) => {
-        if (!value) return;
-        const startY = doc.y;
-        doc.fontSize(9.5);
-        if (isAr) {
-            // In Arabic (RTL): Label on the right (125..240), Value on the left (10..120)
-            doc.text(fixArabicText(label), 125, startY, { width: 115, align: 'right' });
-            const afterLabelY = doc.y;
-            doc.text(fixArabicText(value), 10, startY, { width: 110, align: 'left' });
-            doc.y = Math.max(afterLabelY, doc.y);
-        } else {
-            // In English (LTR): Label on the left with value
-            doc.text(`${label}: ${value}`, 10, startY, { width: 230, align: 'left' });
-        }
-        doc.moveDown(0.25);
-    };
-
-    const drawTotalRow = (label: string, valueStr: string, isGrand: boolean = false) => {
-        const startY = doc.y;
-        if (isGrand) {
-            doc.fontSize(13);
-        } else {
-            doc.fontSize(10);
-        }
-
-        if (isAr) {
-            // RTL: Label on the right (75..240), Amount on the left (10..70)
-            doc.text(fixArabicText(label), 75, startY, { width: 165, align: 'right' });
-            doc.text(valueStr, 10, startY, { width: 60, align: 'left' });
-        } else {
-            // LTR: Label on the left, Amount on the right
-            doc.text(label, 10, startY, { width: 160, align: 'left' });
-            doc.text(valueStr, 170, startY, { width: 70, align: 'right' });
-        }
-        doc.moveDown(0.35);
-    };
-
-    // Order Info
+    // 4. إنشاء الـ PDF (إيصال حراري من صفحة واحدة)
     const orderDate = new Date(orderDetail.order.createdAt || new Date());
-    const cairoTimeStr = orderDate.toLocaleTimeString("en-US", { timeZone: "Africa/Cairo" });
-    const cairoDateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(orderDate);
-
-    const clientName = orderDetail.customer?.name || (isAr ? 'عميل' : 'Guest');
-    const clientPhone = shippingAddressData?.phone || orderDetail.customer?.phone || (isAr ? 'غير متوفر' : 'N/A');
-
     const orderTypeTranslations: Record<string, { ar: string; en: string }> = {
         delivery: { ar: "ديليفري", en: "Delivery" },
         takeaway: { ar: "تيك اواي", en: "Takeaway" },
         dine_in: { ar: "صاله", en: "Dine-in" },
     };
-    const rawOrderType = (orderDetail.order.orderType || "").toLowerCase();
-    const orderTypeLabel = orderTypeTranslations[rawOrderType]
-        ? (isAr ? orderTypeTranslations[rawOrderType].ar : orderTypeTranslations[rawOrderType].en)
-        : (orderDetail.order.orderType || "");
+    const orderTypeEntry = orderTypeTranslations[(orderDetail.order.orderType || "").toLowerCase()];
 
-    const paymentDisplayName = isAr
-        ? (pmDetails.nameAr || pmDetails.name || "غير محدد")
-        : (pmDetails.name || pmDetails.nameAr || "Unknown");
-
-    drawInfoRow(isAr ? 'رقم الطلب:' : 'Order #', `#${orderDetail.order.dailyOrderNumber}`);
-    drawInfoRow(isAr ? 'التاريخ:' : 'Date', cairoDateStr);
-    drawInfoRow(isAr ? 'الوقت:' : 'Time', cairoTimeStr);
-    if (branchDisplayName) {
-        drawInfoRow(isAr ? 'الفرع:' : 'Branch', branchDisplayName);
-    }
-    drawInfoRow(isAr ? 'العميل:' : 'Client', clientName);
-    drawInfoRow(isAr ? 'الهاتف:' : 'Phone', clientPhone);
-    drawInfoRow(isAr ? 'نوع الطلب:' : 'Order Type', orderTypeLabel);
-    drawInfoRow(isAr ? 'طريقة الدفع:' : 'Payment', paymentDisplayName);
-
-    doc.moveDown(0.3);
-    doc.moveTo(10, doc.y).lineTo(240, doc.y).dash(2, { space: 2 }).stroke();
-    doc.undash();
-    doc.moveDown(0.5);
-
-    // Delivery Address if applicable
-    if (orderDetail.order.orderType === 'delivery') {
-        const hasSnapshotAddress = shippingAddressData && typeof shippingAddressData === 'object';
-        const hasLiveAddress = !!orderDetail.address;
-
-        if (hasSnapshotAddress || hasLiveAddress) {
-            const addrStreet = shippingAddressData?.street || orderDetail.address?.street || '';
-            const addrBuilding = shippingAddressData?.building || orderDetail.address?.number || '';
-            const addrFloor = shippingAddressData?.floor || orderDetail.address?.floor || '';
-            const addrApartment = shippingAddressData?.apartment || orderDetail.address?.apartment || '';
-            const addrLandmark = shippingAddressData?.landmark || orderDetail.address?.landmark || '';
-            const addrFull = shippingAddressData?.fulladdress || '';
-            const zoneDisplayName = isAr ? (pdfZoneNameAr || pdfZoneName || '') : (pdfZoneName || pdfZoneNameAr || '');
-
-            doc.fontSize(10);
-            doc.text(isAr ? fixArabicText('عنوان التوصيل:') : 'Delivery Address:', 10, doc.y, {
-                width: 230,
-                align: isAr ? 'right' : 'left',
-                underline: true,
-            });
-            doc.moveDown(0.3);
-
-            if (zoneDisplayName) drawInfoRow(isAr ? 'المنطقة:' : 'Zone', zoneDisplayName);
-            if (addrStreet) drawInfoRow(isAr ? 'الشارع:' : 'Street', addrStreet);
-
-            let details = '';
-            if (addrBuilding) details += isAr ? `عمارة: ${addrBuilding}` : `Bldg: ${addrBuilding}`;
-            if (addrFloor) details += `${details ? ' | ' : ''}${isAr ? `الدور: ${addrFloor}` : `Floor: ${addrFloor}`}`;
-            if (addrApartment) details += `${details ? ' | ' : ''}${isAr ? `شقة: ${addrApartment}` : `Apt: ${addrApartment}`}`;
-            if (details) drawInfoRow(isAr ? 'تفاصيل المبنى:' : 'Bldg Details', details);
-
-            if (addrLandmark) drawInfoRow(isAr ? 'علامة مميزة:' : 'Landmark', addrLandmark);
-            if (addrFull && !addrStreet) drawInfoRow(isAr ? 'العنوان:' : 'Address', addrFull);
-
-            doc.moveDown(0.3);
-            doc.moveTo(10, doc.y).lineTo(240, doc.y).dash(2, { space: 2 }).stroke();
-            doc.undash();
-            doc.moveDown(0.5);
-        }
+    let address = null;
+    if (orderDetail.order.orderType === 'delivery' && ((shippingAddressData && typeof shippingAddressData === 'object') || orderDetail.address)) {
+        address = {
+            zone: isAr ? (pdfZoneNameAr || pdfZoneName) : (pdfZoneName || pdfZoneNameAr),
+            street: String(shippingAddressData?.street || orderDetail.address?.street || ''),
+            building: String(shippingAddressData?.building || orderDetail.address?.number || ''),
+            floor: String(shippingAddressData?.floor || orderDetail.address?.floor || ''),
+            apartment: String(shippingAddressData?.apartment || orderDetail.address?.apartment || ''),
+            landmark: String(shippingAddressData?.landmark || orderDetail.address?.landmark || ''),
+            full: String(shippingAddressData?.fulladdress || ''),
+        };
     }
 
-    // Items Header
-    const itemStartY = doc.y;
-    doc.fontSize(10);
-    if (isAr) {
-        // RTL columns: Total (left) | Price | Qty | Item (right)
-        doc.text(fixArabicText('الإجمالي'), 10, itemStartY, { width: 45, align: 'left' });
-        doc.text(fixArabicText('السعر'), 60, itemStartY, { width: 40, align: 'right' });
-        doc.text(fixArabicText('الكمية'), 105, itemStartY, { width: 25, align: 'center' });
-        doc.text(fixArabicText('الصنف'), 135, itemStartY, { width: 105, align: 'right' });
-    } else {
-        // LTR columns: Item (left) | Qty | Price | Total (right)
-        doc.text('Item', 10, itemStartY, { width: 95, align: 'left' });
-        doc.text('Qty', 105, itemStartY, { width: 30, align: 'right' });
-        doc.text('Price', 135, itemStartY, { width: 45, align: 'right' });
-        doc.text('Total', 180, itemStartY, { width: 60, align: 'right' });
-    }
-    doc.moveDown(0.3);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Receipt_${orderDetail.order.dailyOrderNumber}.pdf"`);
 
-    doc.moveTo(10, doc.y).lineTo(240, doc.y).stroke();
-    doc.moveDown(0.5);
-
-    // Items Loop
-    for (const item of formattedItems) {
-        const currentY = doc.y;
-        const rawName = isAr
-            ? (item.foodNameAr || item.foodName || 'صنف')
-            : (item.foodName || item.foodNameAr || 'Item');
-        const name = fixArabicText(rawName);
-
-        doc.fontSize(9.5);
-        let afterItemY = currentY;
-
-        if (isAr) {
-            // RTL: Total (left) | Price | Qty | Item (right)
-            doc.text(item.finalTotalPrice.toFixed(2), 10, currentY, { width: 45, align: 'left' });
-            doc.text(parseFloat(item.basePrice as string).toFixed(2), 60, currentY, { width: 40, align: 'right' });
-            doc.text(item.quantity.toString(), 105, currentY, { width: 25, align: 'center' });
-            doc.text(name, 135, currentY, { width: 105, align: 'right' });
-            afterItemY = doc.y;
-        } else {
-            // LTR: Item (left) | Qty | Price | Total (right)
-            doc.text(name, 10, currentY, { width: 95, align: 'left' });
-            afterItemY = doc.y;
-            doc.text(item.quantity.toString(), 105, currentY, { width: 30, align: 'right' });
-            doc.text(parseFloat(item.basePrice as string).toFixed(2), 135, currentY, { width: 45, align: 'right' });
-            doc.text(item.finalTotalPrice.toFixed(2), 180, currentY, { width: 60, align: 'right' });
-        }
-
-        doc.y = afterItemY;
-
-        // Variations
-        if (item.variationDetails.length > 0) {
-            doc.fontSize(8);
-            for (const v of item.variationDetails) {
-                const vY = doc.y;
-                const vName = fixArabicText(v.name);
-                if (isAr) {
-                    if (v.price > 0) {
-                        doc.text(v.price.toFixed(2), 60, vY, { width: 40, align: 'right' });
-                    }
-                    doc.text(`+ ${vName}`, 105, vY, { width: 135, align: 'right' });
-                } else {
-                    doc.text(`  + ${vName}`, 10, vY, { width: 120, align: 'left' });
-                    if (v.price > 0) {
-                        doc.text(v.price.toFixed(2), 135, vY, { width: 45, align: 'right' });
-                    }
-                }
-            }
-            doc.fontSize(9.5);
-        }
-
-        doc.moveDown(0.4);
-    }
-
-    doc.moveTo(10, doc.y).lineTo(240, doc.y).stroke();
-    doc.moveDown(0.5);
-
-    // Totals
-    const subtotal = parseFloat(orderDetail.order.subtotal as string).toFixed(2);
-    const deliveryFee = parseFloat(orderDetail.order.deliveryFee as string).toFixed(2);
-    const serviceFee = parseFloat(orderDetail.order.serviceFee as string).toFixed(2);
-    const discountAmount = parseFloat((orderDetail.order.discountAmount as string) || "0");
-    const total = parseFloat(orderDetail.order.totalAmount as string).toFixed(2);
-
-    drawTotalRow(isAr ? 'إجمالي المنتجات' : 'Total Product Price', subtotal);
-    if (discountAmount > 0) {
-        drawTotalRow(isAr ? 'الخصم' : 'Discount', `-${discountAmount.toFixed(2)}`);
-    }
-    drawTotalRow(isAr ? 'رسوم التوصيل' : 'Delivery Fee', deliveryFee);
-    drawTotalRow(isAr ? 'رسوم الخدمة' : 'Service Fee', serviceFee);
-
-    doc.moveDown(0.3);
-    doc.moveTo(10, doc.y).lineTo(240, doc.y).stroke();
-    doc.moveDown(0.4);
-
-    drawTotalRow(isAr ? 'المجموع الكلي' : 'Grand Total', total, true);
-
-    doc.moveDown(1);
-    const thankYouText = isAr ? fixArabicText('شكراً لطلبكم') : 'Thank you for your order';
-    const poweredByText = isAr ? fixArabicText('مشغل بواسطة كيتو') : 'Powered by keeto';
-    doc.fontSize(10).text(thankYouText, { align: 'center' });
-    doc.fontSize(8).text(poweredByText, { align: 'center' });
-
-    doc.end();
+    buildOrderReceiptPDF({
+        isAr,
+        restaurantName: isAr
+            ? (orderDetail.restaurant?.nameAr || orderDetail.restaurant?.name || 'مطعم')
+            : (orderDetail.restaurant?.name || orderDetail.restaurant?.nameAr || 'Restaurant'),
+        branchName: isAr ? (pdfBranchNameAr || pdfBranchName) : (pdfBranchName || pdfBranchNameAr),
+        orderNumber: String(orderDetail.order.dailyOrderNumber ?? ''),
+        orderType: orderTypeEntry
+            ? (isAr ? orderTypeEntry.ar : orderTypeEntry.en)
+            : (orderDetail.order.orderType || ""),
+        date: new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(orderDate),
+        time: orderDate.toLocaleTimeString("en-US", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }),
+        customerName: orderDetail.customer?.name || (isAr ? 'عميل' : 'Guest'),
+        customerPhone: String(shippingAddressData?.phone || orderDetail.customer?.phone || (isAr ? 'غير متوفر' : 'N/A')),
+        paymentName: isAr
+            ? (pmDetails.nameAr || pmDetails.name || "غير محدد")
+            : (pmDetails.name || pmDetails.nameAr || "Unknown"),
+        address,
+        items: formattedItems.map((item) => ({
+            name: isAr
+                ? (item.foodNameAr || item.foodName || 'صنف')
+                : (item.foodName || item.foodNameAr || 'Item'),
+            quantity: item.quantity,
+            unitPrice: parseFloat((item.basePrice as string) || "0"),
+            total: item.finalTotalPrice,
+            variations: item.variationDetails,
+        })),
+        subtotal: parseFloat((orderDetail.order.subtotal as string) || "0"),
+        discount: parseFloat((orderDetail.order.discountAmount as string) || "0"),
+        deliveryFee: parseFloat((orderDetail.order.deliveryFee as string) || "0"),
+        serviceFee: parseFloat((orderDetail.order.serviceFee as string) || "0"),
+        total: parseFloat((orderDetail.order.totalAmount as string) || "0"),
+    }, res);
 };
 
 // ==========================================
