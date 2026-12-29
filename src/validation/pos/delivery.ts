@@ -43,6 +43,10 @@ export const customersQuerySchema = z.object({
 export const quoteSchema = z.object({ addressId: id });
 export const driversQuerySchema = z.object({ available: z.enum(["true", "false"]).optional() });
 export const assignSchema = z.object({ deliveryManId: id });
+const orderIds = z.array(id).min(1, "Choose at least one order").max(50).transform((ids) => [...new Set(ids)]);
+export const assignOrdersSchema = z.object({ deliveryManId: id, orderIds });
+export const driverCashQuerySchema = z.object({ deliveryManId: id.optional(), status: z.enum(["pending", "collected"]).optional() });
+export const collectDriverCashSchema = z.object({ deliveryManId: id, orderIds, note: text(500).optional().nullable() });
 export const collectCashSchema = z.object({
     amount: z.union([z.string(), z.number()]).optional().nullable(),
     note: text(500).optional().nullable(),

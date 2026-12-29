@@ -3,6 +3,8 @@ import { z } from "zod";
 const money = z.union([z.string(), z.number()]);
 
 export const startShiftSchema = z.object({
+    // Optional. Not sent = the server picks the shift by the time now
+    shiftId: z.string().min(1).optional().nullable(),
     // The POS of the first session. Optional when the branch has one POS
     cashPointId: z.string().min(1).optional().nullable(),
     // Counted cash. Not sent = the cash this POS holds now

@@ -87,7 +87,7 @@ The app shows `message` to the cashier and uses `details.reason` in its code. A 
 
 ## PART 2: ADMIN SETUP (`/api/restaurant`)
 
-**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, before starting the new code.
+**Everything in this part is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, before starting the new code.
 
 ### 2.1 Cashiers who log in: `/cashier-men`
 
@@ -103,7 +103,7 @@ The cashier logs in with the phone, `userName` or email, so each is **unique acr
 
 ### 2.2 Shifts: `/shifts`
 
-Full CRUD plus `PATCH /:id/toggle-status`. The older names `from` and `to` still work.
+Full CRUD plus `PATCH /:id/toggle-status`, and `POST /:id/close` to close the whole shift for the day once every cashier has closed theirs. The older names `from` and `to` still work.
 
 ```json
 { "name": "Morning", "branchId": "b1…", "startTime": "08:00", "endTime": "16:00", "maxStartTime": 30, "status": "active" }
@@ -449,7 +449,13 @@ Request:
 Response:
 
 ```json
-{ "id": "id…", "previousBalance": "375.00", "balance": "395.00", "difference": "20.00" }
+{
+  "id": "id…",
+  "previousBalance": "375.00",
+  "balance": "395.00",
+  "difference": "20.00",
+  "differenceType": "over"
+}
 ```
 
 **GET `/restaurant/FinancialAccount/transactions`**: Get all movements. Filters: startDate, endDate, branchId, cashierId (POS), financialAccountId, type, page, limit. type is opening_balance, sale, refund, delivery_cash, cash_in, cash_out, expense, expense_reversal, transfer_in, transfer_out, adjustment or platform_payment.
@@ -963,6 +969,81 @@ Response:
 
 ```json
 { "id": "id…", "status": "inactive" }
+```
+
+**POST `/restaurant/shifts/:id/close`**: Close the whole shift. Closes this shift of the branch for the day. No body. Refused with 409 CASHIERS_STILL_WORKING while any cashier still has this shift open; details.cashiers lists them with their open sessions. Each cashier closes their own sessions and shift first. Closing after the end time works too, and closes the last day the shift was worked. After it, no cashier can start this shift until its next day, and /bootstrap shows isClosed: true. It can not be undone. A user limited to one branch can only close shifts of that branch. The other fields are the same as in the POS report. Other refusals: 409 SHIFT_NOT_STARTED (no cashier has worked it) and 409 SHIFT_ALREADY_CLOSED (with closedAt).
+
+Response:
+
+```json
+{
+  "shiftId": "sh1…",
+  "name": "Morning",
+  "branchId": "b1…",
+  "expectedEndAt": "2026-12-14T14:00:00.000Z",
+  "closedAt": "2026-12-14T14:12:00.000Z",
+  "closedBy": "u1…",
+  "sessions": 2,
+  "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
+  "expectedCash": "3500.00",
+  "countedCash": "3485.00",
+  "cashDifference": "15.00",
+  "cashDifferenceType": "shortage",
+  "sales": {
+    "count": 42,
+    "gross": "5180.00",
+    "refunded": "80.00",
+    "net": "5100.00",
+    "discounts": "0.00",
+    "tax": "0.00",
+    "includedTax": "0.00",
+    "deliveryFees": "0.00",
+    "platformDue": "0.00"
+  },
+  "byOrderType": [
+    {
+      "orderType": "takeaway",
+      "count": 42,
+      "gross": "5180.00",
+      "refunded": "80.00",
+      "net": "5100.00"
+    }
+  ],
+  "byPlatform": [],
+  "byFinancialAccount": [
+    {
+      "id": "fa1…",
+      "name": "Cash - POS 1",
+      "type": "cash",
+      "payments": 42,
+      "received": "5180.00",
+      "refunded": "80.00",
+      "net": "5100.00"
+    }
+  ],
+  "refunds": { "count": 1, "amount": "80.00" },
+  "voids": { "count": 0, "amount": "0.00" },
+  "cancelled": { "count": 0, "amount": "0.00" },
+  "openTables": { "count": 0, "amount": "0.00" },
+  "uncollectedDelivery": { "orders": 0, "amount": "0.00" },
+  "byCashier": [
+    {
+      "cashierManId": "cm1…",
+      "name": "Ahmed",
+      "sessions": 2,
+      "openSessions": 0,
+      "orders": 42,
+      "sales": "5100.00",
+      "openingDifference": "0.00",
+      "openingDifferenceType": "balanced",
+      "expectedCash": "3500.00",
+      "countedCash": "3485.00",
+      "cashDifference": "15.00",
+      "cashDifferenceType": "shortage"
+    }
+  ]
+}
 ```
 
 **DELETE `/restaurant/shifts/:id`**: Delete shift. This answer is directly in data.
@@ -2480,9 +2561,11 @@ Response:
   "sessions": 0,
   "openSessions": 0,
   "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
   "expectedCash": "0.00",
   "countedCash": "0.00",
   "cashDifference": "0.00",
+  "cashDifferenceType": "balanced",
   "sales": {
     "count": 0,
     "gross": "0.00",
@@ -2569,9 +2652,17 @@ Response:
       "unitPrice": "115.00",
       "lineTotal": "230.00",
       "available": true,
-      "variations": [ { "variationId": "v1…", "optionIds": [ "o3…" ] } ],
-      "addons": [ { "addonId": "ad7…", "quantity": 1 } ],
+      "variations": [
+        {
+          "variationId": "v1…",
+          "optionIds": [ "o3…" ],
+          "name": "Size",
+          "options": [ { "optionId": "o3…", "name": "Large" } ]
+        }
+      ],
+      "addons": [ { "addonId": "ad7…", "quantity": 1, "name": "Extra garlic" } ],
       "noteItemIds": [ "n4…" ],
+      "noteItems": [ { "id": "n4…", "name": "Well done" } ],
       "note": "No onion"
     }
   ],
@@ -2873,7 +2964,8 @@ Response:
     "overtimeMinutes": 10,
     "branchId": "b1…",
     "sessionsCount": 2,
-    "cashDifference": "-15.00",
+    "cashDifference": "15.00",
+    "cashDifferenceType": "shortage",
     "printJobs": [
       {
         "printerId": null,
@@ -2896,7 +2988,7 @@ Branch setup and menu. The menu is cached on the server, and bootstrap is read f
 
 #### GET `/bootstrap`
 
-**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart is true for the shift that starts if the cashier begins now, at most one. It is for display: the cashier does not choose. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
+**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Only active platforms and accounts are returned. canStart is true for every shift the cashier can start now; two close shifts can both be true. canStartFrom is the earliest time it can start. isDefault marks the one the server picks when shiftId is not sent, at most one. financialAccounts[].imageUrl is the picture the admin set for the account, or null. isClosed is true when the admin already closed the whole shift for today; it can not be started again until its next day. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
 
 Response:
 
@@ -2939,11 +3031,24 @@ Response:
     {
       "id": "fa1…",
       "name": "Cash - Front counter",
+      "imageUrl": null,
       "type": "cash",
       "requiresReference": false
     },
-    { "id": "fa2…", "name": "CIB card machine", "type": "card", "requiresReference": true },
-    { "id": "fa3…", "name": "Vodafone Cash", "type": "wallet", "requiresReference": true }
+    {
+      "id": "fa2…",
+      "name": "CIB card machine",
+      "imageUrl": "https://…/financialAccounts/cib.webp",
+      "type": "card",
+      "requiresReference": true
+    },
+    {
+      "id": "fa3…",
+      "name": "Vodafone Cash",
+      "imageUrl": "https://…/financialAccounts/vodafone.webp",
+      "type": "wallet",
+      "requiresReference": true
+    }
   ],
   "captains": [ { "id": "cp1…", "name": "Karim", "hallIds": [ "h1…" ] } ],
   "shifts": [
@@ -2955,7 +3060,10 @@ Response:
       "startTime": "08:00",
       "endTime": "16:00",
       "maxStartTime": 30,
-      "canStart": true
+      "canStartFrom": "07:30",
+      "canStart": true,
+      "isClosed": false,
+      "isDefault": true
     }
   ]
 }
@@ -3034,12 +3142,12 @@ Many cashiers can work the same shift. Each one starts it for themselves, has th
 
 #### POST `/shifts/start`
 
-**Start the shift and open the first session.** The cashier does not choose the shift: the server picks the active shift of the branch whose time is now, from maxStartTime minutes before startTime until endTime. If two fit, the one that starts later wins: with maxStartTime 30, a cashier who begins at 15:45 gets the 16:00 shift, not the one ending at 16:00. Starting early does not change the end time. It also opens the drawer session in the same call. cashPointId can be left out when the branch has only one active POS. openingCash is the counted cash; left out, it is the cash the POS holds now. If the session can not open, the shift does not start.
+**Start the shift and open the first session.** shiftId is optional. Without it, the server picks the active shift of the branch whose time is now, from maxStartTime minutes before startTime until endTime. With it, the same time rule is checked on that shift: the evening shift is refused while only the morning one can start, and accepted from its canStartFrom. The answer to a refusal lists the shifts with canStartFrom and canStart. If two fit and shiftId is not sent, the one that starts later wins: with maxStartTime 30, a cashier who begins at 15:45 gets the 16:00 shift, not the one ending at 16:00. Starting early does not change the end time. It also opens the drawer session in the same call. cashPointId can be left out when the branch has only one active POS. openingCash is the counted cash; left out, it is the cash the POS holds now. If the session can not open, the shift does not start.
 
 Request:
 
 ```json
-{ "cashPointId": "c1…", "openingCash": "500.00" }
+{ "shiftId": "sh1…", "cashPointId": "c1…", "openingCash": "500.00" }
 ```
 
 Response:
@@ -3065,6 +3173,7 @@ Response:
     "cashierShiftId": "cs8…",
     "openingCash": "500.00",
     "openingDifference": "0.00",
+    "openingDifferenceType": "balanced",
     "openedAt": "2026-12-14T06:00:00Z"
   }
 }
@@ -3115,7 +3224,8 @@ Response:
   "overtimeMinutes": 10,
   "branchId": "b1…",
   "sessionsCount": 2,
-  "cashDifference": "-15.00",
+  "cashDifference": "15.00",
+  "cashDifferenceType": "shortage",
   "printJobs": [
     {
       "printerId": null,
@@ -3168,7 +3278,7 @@ Response:
 
 #### POST `/sessions/open`
 
-**Open another session.** Not needed for the first one: /shifts/start opens it. Use it for a second POS, or after closing a session in the same shift. Belongs to the shift the cashier started. Can be called again while another session is open, with a different cash point. If the counted opening cash differs from the POS account, the difference is saved in openingDifference and in the ledger.
+**Open another session.** Not needed for the first one: /shifts/start opens it. Use it for a second POS, or after closing a session in the same shift. Belongs to the shift the cashier started. Can be called again while another session is open, with a different cash point. If the counted opening cash differs from the POS account, the gap is returned in openingDifference, with openingDifferenceType over, shortage or balanced, and saved in the ledger.
 
 Request:
 
@@ -3188,6 +3298,7 @@ Response:
   "cashierShiftId": "cs8…",
   "openingCash": "500.00",
   "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
   "openedAt": "2026-12-14T06:01:00Z"
 }
 ```
@@ -3240,6 +3351,7 @@ Response:
     "cashAccountId": "fa1…",
     "opening": "500.00",
     "openingDifference": "0.00",
+    "openingDifferenceType": "balanced",
     "cashSales": "8880.00",
     "deliveryCashCollected": "220.00",
     "cashIn": "0.00",
@@ -3251,6 +3363,7 @@ Response:
   "openOrders": [ { "id": "9d2…", "dailyOrderNumber": 19, "tableNumber": "T5", "totalAmount": "640.00" } ],
   "countedCash": null,
   "difference": null,
+  "differenceType": null,
   "closedAt": null,
   "printJobs": [
     {
@@ -3267,7 +3380,7 @@ Plus all the **Sales fields** (section 3.0).
 
 #### POST `/sessions/:id/close`
 
-**Close with a cash count.** The answer is the Z report of the session: the same sales fields as the summary, and a slip to print. Compares the counted cash with the POS cash account and saves the difference in the ledger. The cash stays in the drawer for the next session. The shift stays open. Cash still with drivers does not block closing: uncollectedDelivery shows it, and any later session of the branch can collect it. Open tables of this session do block it: send leaveOpenOrders: true to hand them over, and any other session takes their payment.
+**Close with a cash count.** The answer is the Z report of the session: the same sales fields as the summary, and a slip to print. Compares the counted cash with the POS cash account and saves the difference in the ledger. difference is never negative: differenceType says over, shortage (عجز) or balanced. The cash stays in the drawer for the next session. The shift stays open. Cash still with drivers does not block closing: uncollectedDelivery shows it, and any later session of the branch can collect it. Open tables of this session do block it: send leaveOpenOrders: true to hand them over, and any other session takes their payment.
 
 Request:
 
@@ -3291,6 +3404,7 @@ Response:
     "cashAccountId": "fa1…",
     "opening": "500.00",
     "openingDifference": "0.00",
+    "openingDifferenceType": "balanced",
     "cashSales": "8880.00",
     "deliveryCashCollected": "220.00",
     "cashIn": "0.00",
@@ -3301,7 +3415,8 @@ Response:
   },
   "openOrders": [],
   "countedCash": "9435.00",
-  "difference": "-15.00",
+  "difference": "15.00",
+  "differenceType": "shortage",
   "closedAt": "2026-12-14T14:05:00Z",
   "printJobs": [
     {
@@ -3645,7 +3760,7 @@ Response:
 
 #### GET `/carts/:id`
 
-**Open a cart.** Used to open a held cart. Prices are checked again, and warnings say what changed: PRICE_CHANGED, FOOD_UNAVAILABLE or COUPON_INVALID. Opening it changes nothing, so it stays in the held list until someone edits it or checks out.
+**Open a cart.** Used to open a held cart from GET /carts/held and see the items inside it, with the names of the choices, add-ons and notes. An item that is no longer sold keeps its name, but the names of its choices are null. Prices are checked again, and warnings say what changed: PRICE_CHANGED, FOOD_UNAVAILABLE or COUPON_INVALID. Opening it changes nothing, so it stays in the held list until someone edits it or checks out.
 
 Response is the **Cart object** (section 3.0), with:
 
@@ -4438,9 +4553,137 @@ Response:
 
 Errors: 404 driver not in this branch, `409 INVALID_TRANSITION`.
 
+#### POST `/delivery-men/assign-orders`
+
+**Assign many orders to a driver.** Up to 50 orders. All are assigned, or none. The same rules as /orders/:id/assign, and the driver gets one push. The orders keep their status; the driver app or the cashier moves them to out_for_delivery. cashToCollect is what the driver must bring back, paidAmount is already paid.
+
+Request:
+
+```json
+{ "deliveryManId": "dm3…", "orderIds": [ "8c1e…", "9d2f…" ] }
+```
+
+Response:
+
+```json
+{
+  "deliveryManId": "dm3…",
+  "deliveryManName": "Hassan",
+  "ordersCount": 2,
+  "cashToCollect": "260.00",
+  "paidAmount": "180.00",
+  "orders": [
+    {
+      "id": "8c1e…",
+      "orderNumber": "POS-8C1E40A1B2C3",
+      "dailyOrderNumber": 41,
+      "status": "ready",
+      "shippingStatus": "assigned",
+      "totalAmount": "260.00",
+      "paymentStatus": "unpaid"
+    },
+    {
+      "id": "9d2f…",
+      "orderNumber": "POS-9D2F40A1B2C3",
+      "dailyOrderNumber": 42,
+      "status": "ready",
+      "shippingStatus": "assigned",
+      "totalAmount": "180.00",
+      "paymentStatus": "paid"
+    }
+  ]
+}
+```
+
+Errors: 404 driver not in this branch, or order not found, `409 INVALID_TRANSITION` (says which order), `409 ONLINE_ORDER`.
+
+#### GET `/delivery-men/collect-cash`
+
+**Cash with the drivers.** Cash on delivery POS orders of the branch, grouped by driver. Orders paid at checkout are not in it. cashOnHand is the cash of delivered orders, onTheWayCash of orders still out for delivery. With status=collected it lists the last 100 collected orders, and the totals are ordersCount and collectedCash.
+
+| **Query** | **Type** | **Notes** |
+|---|---|---|
+| `deliveryManId` | uuid | Optional. One driver |
+| `status` | enum | pending (default) \| collected |
+
+Response:
+
+```json
+{
+  "summary": {
+    "ordersCount": 1,
+    "cashOnHand": "260.00",
+    "onTheWayCash": "0.00",
+    "totalCash": "260.00"
+  },
+  "deliveryMen": [
+    {
+      "id": "dm3…",
+      "name": "Hassan",
+      "phone": "0111 555 0199",
+      "image": null,
+      "ordersCount": 1,
+      "cashOnHand": "260.00",
+      "onTheWayCash": "0.00",
+      "totalCash": "260.00",
+      "orders": [
+        {
+          "id": "8c1e…",
+          "orderNumber": "POS-8C1E40A1B2C3",
+          "dailyOrderNumber": 41,
+          "status": "delivered",
+          "paymentStatus": "unpaid",
+          "totalAmount": "260.00",
+          "createdAt": "2026-12-14T14:20:00Z",
+          "deliveredAt": "2026-12-14T15:05:00Z",
+          "cashCollectedAt": null,
+          "customerName": "Mona Adel",
+          "customerPhone": "01005550123",
+          "collectedAmount": null
+        }
+      ]
+    }
+  ]
+}
+```
+
+#### POST `/delivery-men/collect-cash`
+
+**Collect cash of many orders.** Header Idempotency-Key required. The driver hands over the full cash of the chosen orders. It enters the cash account of the drawer of the chosen session, one movement per order, and each order becomes paid and completed. All of them, or none. Works on delivered and out_for_delivery. If the driver brings less than an order total, collect that order alone with /orders/:id/collect-cash and a note. Online orders are collected from the admin panel.
+
+Request:
+
+```json
+{ "deliveryManId": "dm3…", "orderIds": [ "8c1e…" ], "note": "" }
+```
+
+Response:
+
+```json
+{
+  "deliveryManId": "dm3…",
+  "ordersCount": 1,
+  "amount": "260.00",
+  "financialAccount": { "id": "fa1…", "name": "Cash - Front counter", "type": "cash" },
+  "orders": [
+    {
+      "id": "8c1e…",
+      "orderNumber": "POS-8C1E40A1B2C3",
+      "dailyOrderNumber": 41,
+      "amount": "260.00",
+      "status": "completed",
+      "paymentStatus": "paid",
+      "cashCollectedAt": "2026-12-14T15:20:00Z"
+    }
+  ]
+}
+```
+
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 WRONG_DRIVER`, `409 CASH_ALREADY_COLLECTED`, `409 ALREADY_PAID`, `409 INVALID_TRANSITION`, `409 ONLINE_ORDER`.
+
 #### POST `/orders/:id/collect-cash`
 
-**Collect cash from the driver.** Header Idempotency-Key required. Adds the cash to the drawer of the chosen session and completes the order. Any session of the branch can collect it. Without amount, the whole order total is collected; less than the total needs a note, and paymentStatus becomes partial. Works on delivered and out_for_delivery.
+**Collect cash of one order.** Header Idempotency-Key required. Adds the cash to the drawer of the chosen session and completes the order. Any session of the branch can collect it. Without amount, the whole order total is collected; less than the total needs a note, and paymentStatus becomes partial. Works on delivered and out_for_delivery.
 
 Request:
 
@@ -4521,9 +4764,11 @@ Response:
   "sessions": 2,
   "openSessions": 0,
   "openingDifference": "0.00",
+  "openingDifferenceType": "balanced",
   "expectedCash": "714.16",
   "countedCash": "709.16",
-  "cashDifference": "-5.00",
+  "cashDifference": "5.00",
+  "cashDifferenceType": "shortage",
   "byCashier": [
     {
       "cashierManId": "cm2…",
@@ -4535,9 +4780,11 @@ Response:
       "orders": 5,
       "sales": "308.26",
       "openingDifference": "0.00",
+      "openingDifferenceType": "balanced",
       "expectedCash": "575.08",
       "countedCash": "570.08",
-      "cashDifference": "-5.00"
+      "cashDifference": "5.00",
+      "cashDifferenceType": "shortage"
     }
   ],
   "sessionList": [
@@ -4558,9 +4805,11 @@ Response:
       "sales": { "count": 5, "gross": "333.34", "refunded": "25.08", "net": "308.26" },
       "openingCash": "500.00",
       "openingDifference": "0.00",
+      "openingDifferenceType": "balanced",
       "expectedCash": "575.08",
       "countedCash": "570.08",
-      "cashDifference": "-5.00"
+      "cashDifference": "5.00",
+      "cashDifferenceType": "shortage"
     }
   ],
   "printJobs": [
@@ -4603,14 +4852,17 @@ Plus all the **Sales fields** (section 3.0).
 | 409 | `CUSTOMER_BLOCKED` | The restaurant or Keeto blocked this customer | Ask the admin |
 | 409 | `CUSTOMER_HAS_ACCOUNT` | Changing data the customer saved online | Add a new address instead |
 | 409 | `DRIVER_REQUIRED` | Sending a delivery out without a driver | Open the driver list |
-| 403 | `SHIFT_NOT_AVAILABLE` | No active shift of the branch fits the time now. Lists the shifts with their times | Show when the next shift opens |
+| 403 | `SHIFT_NOT_AVAILABLE` | No active shift fits the time now, or the shiftId sent can not start now. Lists the shifts with id, times, canStartFrom and canStart | Show the shifts with canStart, or when the next one opens |
+| 409 | `CASHIERS_STILL_WORKING` | Admin closes a whole shift while cashiers are still working in it. Lists them with their open sessions | Show the list; each cashier closes their own shift |
+| 409 | `SHIFT_ALREADY_CLOSED` | The whole shift was already closed for that day | Show closedAt |
 | 409 | `SHIFT_ALREADY_STARTED` | The cashier already has an open shift | Continue the returned shift |
-| 409 | `SHIFT_NOT_STARTED` | Opening a session before starting a shift | Show the start shift screen |
+| 409 | `SHIFT_NOT_STARTED` | Opening a session before starting a shift, or the admin closes a whole shift that no cashier has worked | Show the start shift screen |
 | 409 | `SESSION_STILL_OPEN` | Logout while a session is open | Close the session first |
 | 409 | `MODULE_INACTIVE` | The order type or platform is switched off | Refresh bootstrap |
 | 409 | `CART_CHANGED` | Another terminal changed the cart first | Show the returned cart and try again |
 | 409 | `CART_NOT_ACTIVE` | Cart is abandoned or expired | Start a new cart |
 | 409 / 400 | `PHONE_EXISTS` | Another customer already has this phone | Select the returned customer |
+| 409 | `WRONG_DRIVER` | Collecting the cash of an order that is with another driver | Refresh the driver list |
 | 409 | `CASH_ALREADY_COLLECTED` | Collecting the same delivery cash twice | Refresh the order |
 | 422 | `REFERENCE_REQUIRED` | Card, wallet or bank payment without a reference | Ask for the transaction number |
 | 422 | `SPLIT_QUANTITY_MISMATCH` | Split items do not add up to the order | Fix the split |
@@ -4679,7 +4931,7 @@ Each terminal joins the room of its branch after login.
 2. `restaurantId` is inside `restaurant`, and `branchId` is inside `branch`.
 3. `/auth/me` is now `/auth/profile`.
 4. The app doesn't cache the data.
-5. Login does not start the shift, and the cashier does not choose it. `POST /shifts/start` picks the shift whose time is now (if two fit, the one that starts later), starts it and opens the first session in the same call. `POST /shifts/close` or logout closes it. Closing a session does not.
+5. Login does not start the shift, and choosing it is optional. Without `shiftId`, `POST /shifts/start` picks the shift whose time is now (if two fit, the one that starts later), starts it and opens the first session in the same call. `POST /shifts/close` or logout closes it. Closing a session does not.
 6. Customers can be updated with `PUT`, and created with `addresses`.
 7. Held carts have their own endpoint, `GET /carts/held`.
 8. The cart part went from 11 endpoints to 8. A normal order needs 2 calls.

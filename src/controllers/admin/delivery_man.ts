@@ -11,6 +11,7 @@ import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
 import { parseFilterDate } from "../../utils/filterDate";
 import { sendPushNotification } from "../../utils/notifications";
 import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
+import { withPosPayment } from "../../helpers/posPaymentLabel.helper";
 
 export const createDeliveryMan = async (req: Request, res: Response) => {
     const restaurantId = req.user?.restaurantId || req.user?.id;
@@ -298,8 +299,10 @@ export const assignOrdersToDeliveryMan = async (req: Request, res: Response) => 
             paymentMethod: orders.paymentMethod,
             paymentMethodName: paymentMethods.name,
             paymentMethodNameAr: paymentMethods.nameAr,
+            posStatus: posOrderDetails.posStatus,
         })
         .from(orders)
+        .leftJoin(posOrderDetails, posDetailsJoin)
         .leftJoin(paymentMethods, eq(orders.paymentMethod, paymentMethods.id))
         .where(
             and(
@@ -317,6 +320,10 @@ export const assignOrdersToDeliveryMan = async (req: Request, res: Response) => 
             `The following order IDs are invalid or not in an assignable status (pending/accepted/preparing): ${invalidIds.join(", ")}`
         );
     }
+
+    // طلبات الـ POS لها خطواتها وعدّاد السائق الخاص بها
+    const posOrder = eligibleOrders.find((o) => o.posStatus);
+    if (posOrder) throw new BadRequest(`Order #${posOrder.orderNumber} is a POS order. Assign its driver from the POS`);
 
     // 3. تحديث الطلبات بـ deliveryManId
     await db
@@ -490,8 +497,9 @@ export const getDeliveryMenWithOrders = async (req: Request, res: Response) => {
         .orderBy(orders.createdAt);
 
     // 3. تجميع الطلبات حسب deliveryManId
-    const ordersMap = new Map<string, typeof assignedOrders>();
-    for (const order of assignedOrders) {
+    const labelled = await withPosPayment(assignedOrders);
+    const ordersMap = new Map<string, typeof labelled>();
+    for (const order of labelled) {
         const dmId = order.deliveryManId!;
         if (!ordersMap.has(dmId)) ordersMap.set(dmId, []);
         ordersMap.get(dmId)!.push(order);
@@ -513,8 +521,9 @@ export const getDeliveryMenWithOrders = async (req: Request, res: Response) => {
         let totalCashAmount = 0;
         let totalVisaAmount = 0;
 
-        const formattedOrders = dmOrders.map(o => {
-            const isCash = checkIsCash(o.paymentMethodName, o.paymentMethodNameAr, o.paymentMethod);
+        const formattedOrders = dmOrders.map(({ posDriverCash, ...o }) => {
+            // طلب الـ POS المدفوع مقدماً (فيزا أو كاش) لا يحصّله السائق
+            const isCash = posDriverCash ?? checkIsCash(o.paymentMethodName, o.paymentMethodNameAr, o.paymentMethod);
             const amt = parseFloat(o.totalAmount ?? "0");
             totalAmount += amt;
 
@@ -719,8 +728,8 @@ export const getDeliveryOrders = async (req: Request, res: Response) => {
     let cashWithDeliveryMan = 0; // 👈 الفلوس الكاش التي ما زالت مع المندوب ومطلوب توريدها (isCashCollected === false)
     let digitalCollectedAmount = 0;
 
-    const formattedOrders = rawOrders.map(order => {
-        const isCash = checkIsCash(order.paymentMethodName, order.paymentMethodNameAr, order.paymentMethod);
+    const formattedOrders = (await withPosPayment(rawOrders)).map(({ posDriverCash, ...order }) => {
+        const isCash = posDriverCash ?? checkIsCash(order.paymentMethodName, order.paymentMethodNameAr, order.paymentMethod);
         const amount = parseFloat(order.totalAmount || "0");
         const isCashCollected = Boolean(order.isCashCollected);
 

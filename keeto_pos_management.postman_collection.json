@@ -1235,6 +1235,27 @@
               "response": []
             },
             {
+              "name": "Close the whole shift",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/shifts/{{shiftId}}/close",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "shifts",
+                    "{{shiftId}}",
+                    "close"
+                  ]
+                },
+                "description": "Closes this shift of the branch for the day, after every cashier has closed theirs. Refused with CASHIERS_STILL_WORKING, and the list of cashiers, while any of them is still working. Refused with SHIFT_NOT_STARTED if no cashier has worked it. After it, no cashier can start this shift again until its next day."
+              },
+              "response": []
+            },
+            {
               "name": "Delete shift",
               "request": {
                 "method": "DELETE",
@@ -3908,7 +3929,7 @@
                     "bootstrap"
                   ]
                 },
-                "description": "Modules, platforms, shifts (canStart), cash points, accounts and printers of the cashier's branch. canStart marks the shift that starts now. Choose cashPointId from it."
+                "description": "Modules, platforms, shifts (canStart), cash points and accounts of the cashier's branch. canStart marks the shifts that can start now, isDefault the one the server picks. isClosed: the admin already closed it today. Choose cashPointId from it."
               },
               "response": []
             },
@@ -4010,7 +4031,7 @@
                     "start"
                   ]
                 },
-                "description": "The server picks the shift by the time now. cashPointId can be left out when the branch has one active POS. Without openingCash, the cash the POS holds now is used."
+                "description": "Without shiftId, the server picks the shift by the time now. Send shiftId to choose one with canStart true in Load the POS. cashPointId can be left out when the branch has one active POS. Without openingCash, the cash the POS holds now is used."
               },
               "response": []
             },
@@ -4409,7 +4430,7 @@
               "response": []
             },
             {
-              "name": "Open a cart",
+              "name": "Open a held cart with its items",
               "event": [
                 {
                   "listen": "test",
@@ -5299,6 +5320,40 @@
               "response": []
             },
             {
+              "name": "Assign many orders to a driver",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"deliveryManId\": \"{{deliveryManId}}\",\n  \"orderIds\": [\n    \"{{orderId}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/delivery-men/assign-orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "delivery-men",
+                    "assign-orders"
+                  ]
+                },
+                "description": "Up to 50 orders. All of them are assigned, or none. cashToCollect is what the driver must bring back."
+              },
+              "response": []
+            },
+            {
               "name": "Delivery preparing",
               "request": {
                 "method": "PATCH",
@@ -5437,6 +5492,82 @@
               "response": []
             },
             {
+              "name": "Cash with the drivers",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/delivery-men/collect-cash?deliveryManId={{deliveryManId}}&status=pending",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "delivery-men",
+                    "collect-cash"
+                  ],
+                  "query": [
+                    {
+                      "key": "deliveryManId",
+                      "value": "{{deliveryManId}}",
+                      "description": "One driver",
+                      "disabled": false
+                    },
+                    {
+                      "key": "status",
+                      "value": "pending",
+                      "description": "pending (default) or collected",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "Cash on delivery orders grouped by driver. Orders already paid by card are not in it."
+              },
+              "response": []
+            },
+            {
+              "name": "Collect cash of many orders",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  },
+                  {
+                    "key": "X-Session-Id",
+                    "value": "{{sessionId}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"deliveryManId\": \"{{deliveryManId}}\",\n  \"orderIds\": [\n    \"{{orderId}}\"\n  ],\n  \"note\": \"\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/delivery-men/collect-cash",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "delivery-men",
+                    "collect-cash"
+                  ]
+                },
+                "description": "The driver hands over the cash of several orders at once. It enters the cash account of your open session, and each order becomes paid and completed. All of them, or none."
+              },
+              "response": []
+            },
+            {
               "name": "Collect cash from the driver",
               "request": {
                 "method": "POST",
@@ -5475,7 +5606,40 @@
                     "collect-cash"
                   ]
                 },
-                "description": "Without amount, the whole total is collected. Less than the total needs a note."
+                "description": "One order. Without amount, the whole total is collected. Less than the total needs a note."
+              },
+              "response": []
+            },
+            {
+              "name": "Cash already collected from drivers",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/delivery-men/collect-cash?deliveryManId={{deliveryManId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "delivery-men",
+                    "collect-cash"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "collected",
+                      "disabled": true
+                    },
+                    {
+                      "key": "deliveryManId",
+                      "value": "{{deliveryManId}}",
+                      "description": "One driver",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "The last 100 orders."
               },
               "response": []
             }

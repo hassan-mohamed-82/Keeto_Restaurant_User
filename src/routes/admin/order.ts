@@ -2,7 +2,13 @@ import { Router } from "express";
 import { catchAsync } from "../../utils/catchAsync";
 import { hasPermission } from "../../middlewares/hasPermission";
 import { validate } from "../../middlewares/validation";
-import { transferOrderBranchSchema, getRestaurantOrdersQuerySchema } from "../../validation/admin/order";
+import {
+    transferOrderBranchSchema,
+    getRestaurantOrdersQuerySchema,
+    editOrderSchema,
+    editOrderParamsSchema,
+} from "../../validation/admin/order";
+import { editOrder, previewOrderEdit } from "../../controllers/admin/orderEdit";
 import {
     getRestaurantOrders,
     getRestaurantOrderById,
@@ -58,6 +64,10 @@ router.get("/:orderId/invoice", hasPermission("order", "read", true), catchAsync
 
 // ✅ تحويل الأوردر إلى فرع آخر - يحتاج صلاحية update
 router.put("/:orderId/transfer-branch", hasPermission("order", "update"), validate(transferOrderBranchSchema), catchAsync(transferOrderBranch));
+
+// ✅ تعديل أصناف الأوردر: معاينة الحساب الجديد بدون حفظ، ثم الحفظ - يحتاج صلاحية update
+router.post("/:orderId/edit/preview", hasPermission("order", "update", true), validate(editOrderParamsSchema, "params"), validate(editOrderSchema), catchAsync(previewOrderEdit));
+router.put("/:orderId/edit", hasPermission("order", "update", true), validate(editOrderParamsSchema, "params"), validate(editOrderSchema), catchAsync(editOrder));
 
 // ✅ تحديث حالة الأوردر - يحتاج صلاحية update + التحقق من الفرع
 router.put("/:orderId", hasPermission("order", "update", true), catchAsync(updateOrderStatus));

@@ -25,7 +25,7 @@ export const getDayReport = async (req: Request, res: Response) => {
         message: "Day report fetched successfully",
         data: {
             date, from: start, to: end, ...cash, ...totals, byCashier, sessionList: sessions,
-            printJobs: [await buildDaySlip(restaurantId, branchId, date, totals, cash.openSessions, byCashier, cash.cashDifference)],
+            printJobs: [await buildDaySlip(restaurantId, branchId, date, totals, cash.openSessions, byCashier, cash)],
         },
     });
 };

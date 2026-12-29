@@ -1,9 +1,9 @@
 import { Request, Response } from "express";
-import { and, asc, count, desc, eq, gt, isNotNull, isNull, like, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
 import {
-    addresses, branches, cashierMen, coupons, couponUsages, orders, posOrderDetails, posCartItems, posCarts, restaurantSettings, users,
+    addresses, branches, cashierMen, coupons, couponUsages, food, orders, posOrderDetails, posCartItems, posCarts, restaurantSettings, users,
     type PosCart, type PosCartItem,
 } from "../../models/schema";
 import { AppError, BadRequest, ConflictError, NotFound } from "../../Errors";
@@ -12,6 +12,7 @@ import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 import type { DbTx } from "../../helpers/financialLedger.helper";
 import { getNextDailyOrderNumber } from "../../helpers/getNextDailyOrderNumber";
 import { extractLang, getLocalizedName, type Language } from "../../helpers/localization.helper";
+import { findCashPaymentMethodId } from "../../helpers/cashPaymentMethod.helper";
 import { fromCents, toCents } from "../../helpers/money.helper";
 import { loadPosModule } from "../../helpers/posCatalog.helper";
 import { assertNotBlocked, findCustomer, presentAddress, resolveZone, visibleAddresses } from "../../helpers/posDelivery.helper";
@@ -80,6 +81,11 @@ const loadParty = async (cart: Pick<PosCart, "userId" | "addressId">) => {
 const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCart, lang: Language) => {
     const { customer, address } = await loadParty(cart);
     const byId = new Map(priced.lines.map((l) => [l.input.id, l]));
+    // صنف وقف بيعه: اسمه يظهر حتى يعرف الكاشير ما الذي يحذفه
+    const missing = rows.filter((r) => !byId.has(r.id)).map((r) => r.foodId);
+    const stopped = new Map((missing.length
+        ? await db.select({ id: food.id, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr }).from(food).where(inArray(food.id, missing))
+        : []).map((f) => [f.id, f]));
     return {
         id: cart.id,
         label: cartLabel(cart.holdNumber),
@@ -96,11 +102,25 @@ const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCar
         items: rows.map((r) => {
             const line = byId.get(r.id);
             const input = toInput(r);
+            const known = line?.food ?? stopped.get(r.foodId);
             return {
-                id: r.id, foodId: r.foodId, name: line ? getLocalizedName(line.food, lang) : null, quantity: r.quantity,
+                id: r.id, foodId: r.foodId, name: known ? getLocalizedName(known, lang) : null, quantity: r.quantity,
                 weight: line ? line.weight : r.weight, unitPrice: line ? fromCents(line.unitCents) : r.unitPrice,
                 lineTotal: line ? fromCents(line.lineCents) : "0.00", available: !!line,
-                variations: input.variations, addons: input.addons, noteItemIds: input.noteItemIds, note: r.note,
+                variations: input.variations.map((v) => {
+                    const options = line?.options.filter((o) => o.variationId === v.variationId) ?? [];
+                    return {
+                        ...v, name: options[0] ? getLocalizedName(options[0].variation, lang) : null,
+                        options: options.map((o) => ({ optionId: o.optionId, name: getLocalizedName(o, lang) })),
+                    };
+                }),
+                addons: input.addons.map((a) => {
+                    const addon = line?.addons.find((x) => x.addonId === a.addonId);
+                    return { ...a, name: addon ? getLocalizedName(addon, lang) : null };
+                }),
+                noteItemIds: input.noteItemIds,
+                noteItems: line?.noteItems.map((n) => ({ id: n.id, name: getLocalizedName(n, lang) })) ?? [],
+                note: r.note,
             };
         }),
         subtotal: fromCents(priced.subtotal),
@@ -486,7 +506,7 @@ export const checkoutCart = async (req: Request, res: Response) => {
                 } as any,
             } : {}),
             // تطبيق السائق وتقارير الكاش يعرفون الدفع عند الاستلام من هنا
-            paymentMethod: onDelivery ? "cash" : null,
+            paymentMethod: onDelivery ? await findCashPaymentMethodId(tx) : null,
             taxAmount: fromCents(priced.tax), includedTaxAmount: fromCents(priced.includedTax), taxDetails: priced.taxLines,
             totalAmount: fromCents(priced.total),
             status: "accepted", statusChangedAt: now, paymentStatus: isDue || onDelivery ? null : "paid",

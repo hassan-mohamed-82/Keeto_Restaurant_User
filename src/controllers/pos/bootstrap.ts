@@ -7,7 +7,8 @@ import {
 import { NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { formatBranchModules } from "../../helpers/branchModules.helper";
-import { findShiftForNow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { findShiftForNow, presentShiftTimes } from "../../helpers/shiftTime.helper";
+import { findClosedShiftIds } from "../../helpers/shiftClosing.helper";
 import { parseJsonArray } from "../../helpers/localization.helper";
 import { getCashier } from "../../middlewares/cashierAuth";
 
@@ -47,7 +48,8 @@ export const getBootstrap = async (_req: Request, res: Response) => {
     const active = formatBranchModules(branch.modules);
     const { modules: _modules, ...branchInfo } = branch;
 
-    const currentShiftId = findShiftForNow(shiftRows, now)?.shift.id;
+    const closedIds = await findClosedShiftIds(db, shiftRows, now);
+    const currentShiftId = findShiftForNow(shiftRows.filter((s) => !closedIds.has(s.id)), now)?.shift.id;
     return SuccessResponse(res, {
         message: "Bootstrap fetched successfully",
         data: {
@@ -69,16 +71,16 @@ export const getBootstrap = async (_req: Request, res: Response) => {
                 }))
                 : [],
             financialAccounts: accounts.map((a) => ({
-                id: a.id, name: a.name, type: a.type, requiresReference: !!a.type && a.type !== "cash",
+                id: a.id, name: a.name, imageUrl: a.imageUrl, type: a.type, requiresReference: !!a.type && a.type !== "cash",
             })),
             // hallIds فارغة = كل الصالات
             captains: active.includes("dine_in") ? captains.map((c) => ({ ...c, hallIds: parseJsonArray(c.hallIds) })) : [],
             shifts: shiftRows.map((s) => ({
                 id: s.id, name: s.name, nameAr: s.nameAr, nameFr: s.nameFr,
-                startTime: s.from.slice(0, 5), endTime: s.to.slice(0, 5),
-                maxStartTime: s.maxStartTime ? timeToMinutes(s.maxStartTime) : 0,
-                // الوردية التي ستبدأ لو ضغط الكاشير الآن (واحدة على الأكثر)
-                canStart: s.id === currentShiftId,
+                // canStart: يقدر يختارها الآن (ممكن أكثر من واحدة لو ورديتين متقاربتين)
+                ...presentShiftTimes(s, now, closedIds.has(s.id)),
+                // التي ستبدأ لو لم يرسل shiftId (واحدة على الأكثر)
+                isDefault: s.id === currentShiftId,
             })),
         },
     });

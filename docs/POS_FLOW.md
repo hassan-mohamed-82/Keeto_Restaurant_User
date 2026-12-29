@@ -47,7 +47,7 @@ Admin setup → Login → Bootstrap + menu → Start shift (opens the session)
 | 1 | `POST /auth/login` | Cashier sends `identifier` (phone, userName or email) and password. This does not start the shift |
 | 2 | `GET /bootstrap` | Loads order types, platforms, shifts, cash desks, payment accounts, printers |
 | 3 | `GET /menu` | Loads products with POS prices. Load it again when the socket sends `menu.updated`, and when the socket reconnects |
-| 4 | `POST /shifts/start` | Cashier chooses the cash desk and enters the opening cash. **The server picks the shift by the time now**, and opens the session too. A shift can start early, by its `maxStartTime` minutes (30, 60…). If two shifts fit, the one that starts later is used |
+| 4 | `POST /shifts/start` | Cashier chooses the cash desk and enters the opening cash. **The server picks the shift by the time now**, or the cashier sends `shiftId` to choose one whose time is open (`canStart` in `/bootstrap`). It opens the session too. A shift can start early, by its `maxStartTime` minutes (30, 60…). If two shifts fit, the one that starts later is used |
 | 5 | `GET /sessions/current` | Lists my open sessions |
 | 6 | `POST /sessions/open` | Only to work on another POS too, or to open again after closing a session |
 
@@ -73,7 +73,7 @@ create cart → (print check) → checkout + pay → kitchen → ready → compl
 
 **A mistake after payment?** `POST /orders/:id/cancel` stops the order, then `POST /orders/:id/refund` returns the money. A completed order can be refunded too, fully or by item.
 
-**The customer needs to wait?** `POST /carts/:id/hold` saves the cart and frees the screen. Later, `GET /carts/held` shows the waiting carts, `GET /carts/:id` opens one, and the cashier continues from step 2 or 4 on any terminal.
+**The customer needs to wait?** `POST /carts/:id/hold` saves the cart and frees the screen. Later, `GET /carts/held` shows the waiting carts, `GET /carts/:id` opens one with the items inside it, and the cashier continues from step 2 or 4 on any terminal.
 
 ## 5. Takeaway from a platform (Talabat)
 
@@ -95,11 +95,12 @@ find customer → cart with address → checkout → kitchen → driver → out 
 | 3 | `POST /carts` | Sends customer, address and items. The total includes the delivery fee |
 | 4 | `POST /carts/:id/checkout` | Creates the order. Payment can wait (cash on delivery) |
 | 5 | `PATCH /orders/:id/status` | `preparing`, then `ready` when the kitchen finishes |
-| 6 | `GET /delivery-men`, then `POST /orders/:id/assign` | Gives the order to a driver |
+| 6 | `GET /delivery-men`, then `POST /orders/:id/assign` | Gives the order to a driver. Many orders at once: `POST /delivery-men/assign-orders` |
 | 7 | Driver app, or `PATCH /orders/:id/status` | `out_for_delivery`, then `delivered` |
-| 8 | `POST /orders/:id/collect-cash` | Driver returns the cash. It enters the drawer and the order is completed |
+| 8 | `GET /delivery-men/collect-cash` | Shows the cash each driver still has, order by order |
+| 9 | `POST /delivery-men/collect-cash` | Driver returns the cash of one or many orders. It enters the drawer's cash account, and each order becomes paid and completed. For one order with less cash than the total: `POST /orders/:id/collect-cash` with a note |
 
-**Already paid?** The order is completed when it is delivered. Skip step 8.
+**Already paid?** Card, wallet or cash at checkout makes the order `paid` at once. It is completed when it is delivered, and never shows in the driver's cash. Skip steps 8 and 9.
 
 **No location for the address?** `GET /delivery/zones` lists the zones, and the address is saved with a `zoneId`.
 
@@ -145,7 +146,7 @@ The notice is the socket event `shift.ended`, sent once to that cashier. The app
 | **Step** | **Call** | **What it does** |
 |---|---|---|
 | 1 | `GET /sessions/:id/summary` | Shows sales and the cash that should be in the drawer |
-| 2 | `POST /sessions/:id/close` | Cashier enters the counted cash. The difference is saved. Repeat for each open session. **The shift stays open** |
+| 2 | `POST /sessions/:id/close` | Cashier enters the counted cash. The answer has `difference` (never negative) and `differenceType`: `over`, `shortage` (عجز) or `balanced`. Repeat for each open session. **The shift stays open** |
 | 3 | `POST /shifts/close` | **Closes this cashier's shift** and stays logged in, so another shift can start. Other cashiers continue |
 | 4 | `POST /auth/logout` | Logs out. It also closes the shift if it is still open |
 | 5 | `GET /reports/day` | The whole day for all cashiers of the branch. Needs `pos.reports.view` |
@@ -153,4 +154,6 @@ The notice is the socket event `shift.ended`, sent once to that cashier. The app
 Steps 1 to 3 and 5 also return a slip to print in `printJobs`.
 
 **Closing a session and closing the shift are different.** Closing a session counts one drawer. Closing the shift adds up all its sessions. It is refused while a session is still open.
+
+**Closing the whole shift (admin):** `POST /api/restaurant/shifts/:id/close` closes the shift for the day, after **every** cashier has closed theirs. While anyone is still working it is refused with `CASHIERS_STILL_WORKING` and the list of cashiers. After it, no cashier can start that shift until its next day (`isClosed: true` in `/bootstrap`). It returns the total of the shift and of each cashier.
 

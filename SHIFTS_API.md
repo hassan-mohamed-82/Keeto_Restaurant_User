@@ -206,7 +206,15 @@ GET /api/restaurant/shifts?status=active
 
 ---
 
-### 6. حذف وردية (Delete Shift)
+### 6. قفل الوردية كلها لليوم (Close Shift)
+- **Method**: `POST`
+- **Endpoint**: `/api/restaurant/shifts/:id/close`
+- بدون Body. مرفوض بـ `409 CASHIERS_STILL_WORKING` طالما أي كاشير لسه فاتح ورديته، ومعاه قائمة بالكاشيرين (`details.cashiers`).
+- بعد القفل، الكاشيرين لا يقدرون يبدأوا نفس الوردية إلا في يومها التالي. لا يمكن التراجع عن القفل.
+
+---
+
+### 7. حذف وردية (Delete Shift)
 - **Method**: `DELETE`
 - **Endpoint**: `/api/restaurant/shifts/:id`
 

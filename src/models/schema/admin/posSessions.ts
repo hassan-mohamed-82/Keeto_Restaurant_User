@@ -36,6 +36,24 @@ export const cashierShifts = mysqlTable("cashier_shifts", {
     branchIdx: index("idx_cashier_shifts_branch").on(t.branchId, t.startedAt),
 }));
 
+/** One closed run of a whole shift (Morning of 27 Dec). Written by the admin after every cashier closed theirs. */
+export const shiftClosings = mysqlTable("shift_closings", {
+    id: char("id", { length: 36 }).primaryKey().default(sql`(UUID())`),
+    restaurantId: char("restaurant_id", { length: 36 }).notNull(),
+    branchId: char("branch_id", { length: 36 }).notNull(),
+    shiftId: char("shift_id", { length: 36 }),
+    shiftName: varchar("shift_name", { length: 255 }).notNull(),
+    // End time of the run, tells one day's run from another
+    endAt: timestamp("end_at").notNull(),
+    closedBy: char("closed_by", { length: 36 }),
+    closedAt: timestamp("closed_at").notNull().defaultNow(),
+}, (t) => ({
+    restaurantFk: foreignKey({ name: "fk_shift_closings_restaurant", columns: [t.restaurantId], foreignColumns: [restaurants.id] }),
+    branchFk: foreignKey({ name: "fk_shift_closings_branch", columns: [t.branchId], foreignColumns: [branches.id] }),
+    shiftFk: foreignKey({ name: "fk_shift_closings_shift", columns: [t.shiftId], foreignColumns: [shifts.id] }).onDelete("set null"),
+    runIdx: uniqueIndex("uk_shift_closings_run").on(t.shiftId, t.endAt),
+}));
+
 /** One cashier on one POS drawer, with its own cash count. */
 export const posSessions = mysqlTable("pos_sessions", {
     id: char("id", { length: 36 }).primaryKey().default(sql`(UUID())`),

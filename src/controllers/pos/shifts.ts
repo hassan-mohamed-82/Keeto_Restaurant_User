@@ -5,8 +5,9 @@ import { db } from "../../models/connection";
 import { cashierMen, cashierShifts, posSessions, shifts } from "../../models/schema";
 import { ConflictError, ForbiddenError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
-import { fromCents, toCents } from "../../helpers/money.helper";
-import { findShiftForNow, timeToMinutes } from "../../helpers/shiftTime.helper";
+import { cashDifference, fromCents, toCents } from "../../helpers/money.helper";
+import { findShiftForNow, presentShiftTimes } from "../../helpers/shiftTime.helper";
+import { findClosedShiftIds } from "../../helpers/shiftClosing.helper";
 import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
 import { openFirstSession } from "./sessions";
 import { getCashier } from "../../middlewares/cashierAuth";
@@ -16,8 +17,8 @@ import type { DbTx } from "../../helpers/financialLedger.helper";
 // وردية الكاشير على الـ POS. إدارة الورديات نفسها في controllers/admin/shifts.ts
 const shiftNotStarted = () => new ConflictError("Start a shift first", { reason: "SHIFT_NOT_STARTED" });
 
-// POST /shifts/start  { cashPointId?, openingCash? }
-// الكاشير لا يختار الوردية: السيرفر يحددها من وقت الفتح
+// POST /shifts/start  { shiftId?, cashPointId?, openingCash? }
+// بدون shiftId السيرفر يحدد الوردية من وقت الفتح. ومعه: لازم وقتها يكون مفتوح (من maxStartTime قبل بدايتها حتى نهايتها)
 // يبدأ الوردية ويفتح جلسة الدرج معاً: لو الجلسة لم تفتح، الوردية لا تبدأ
 export const startShift = async (req: Request, res: Response) => {
     const cashier = getCashier(res);
@@ -35,14 +36,19 @@ export const startShift = async (req: Request, res: Response) => {
 
         const branchShifts = await tx.select().from(shifts)
             .where(and(eq(shifts.branchId, cashier.branchId), eq(shifts.status, "active")));
-        const found = findShiftForNow(branchShifts, now);
+        const { shiftId } = req.body;
+        const chosen = shiftId ? branchShifts.find((s) => s.id === shiftId) : undefined;
+        // وردية قفلها الأدمن اليوم لا تبدأ تاني
+        const closedIds = await findClosedShiftIds(tx, branchShifts, now);
+        const found = findShiftForNow((shiftId ? (chosen ? [chosen] : []) : branchShifts).filter((s) => !closedIds.has(s.id)), now);
         if (!found) {
-            throw new ForbiddenError("There is no shift at this time", {
+            const message = !shiftId ? "There is no shift at this time"
+                : !chosen ? "This shift is not active in your branch"
+                    : closedIds.has(chosen.id) ? `${chosen.name} was already closed by the restaurant`
+                    : `${chosen.name} can be started from ${presentShiftTimes(chosen).canStartFrom} to ${chosen.to.slice(0, 5)}`;
+            throw new ForbiddenError(message, {
                 reason: "SHIFT_NOT_AVAILABLE",
-                shifts: branchShifts.map((s) => ({
-                    name: s.name, startTime: s.from.slice(0, 5), endTime: s.to.slice(0, 5),
-                    maxStartTime: s.maxStartTime ? timeToMinutes(s.maxStartTime) : 0,
-                })),
+                shifts: branchShifts.map((s) => ({ id: s.id, name: s.name, ...presentShiftTimes(s, now, closedIds.has(s.id)) })),
             });
         }
         const { shift, endAt } = found;
@@ -105,7 +111,7 @@ export const closeOpenShift = async (tx: DbTx, cashierManId: string) => {
         ...presentShift({ ...open, status: "closed", endedAt }, endedAt),
         branchId: open.branchId,
         sessionsCount: Number(totals.n),
-        cashDifference: fromCents(toCents(totals.difference, "difference")),
+        ...cashDifference("cashDifference", fromCents(toCents(totals.difference, "difference"))),
     };
 };
 
