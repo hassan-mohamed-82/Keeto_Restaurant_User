@@ -15,12 +15,12 @@ import { fromCents, toCents } from "../../helpers/money.helper";
 import { loadPosModule } from "../../helpers/posCatalog.helper";
 import { assertNotBlocked, findCustomer } from "../../helpers/posDelivery.helper";
 import {
-    assertNothingUnsent, badItem, completeDineIn, dropUnpaidChecks, loadChecks, loadItems, lockDineIn, lockFreeTable, logOrderEvent, notifyDineIn,
+    assertFits, assertNothingUnsent, badItem, completeDineIn, dropUnpaidChecks, loadChecks, loadItems, lockDineIn, lockFreeTable, logOrderEvent, notifyDineIn,
     notifyTable, ON_TABLE, paidCents, paidQuantities, recalculate, setOccupied,
 } from "../../helpers/posDineIn.helper";
 import {
     branchSnapshotOf, buildBillJob, buildKitchenJob, buildOrderJobs, countDiscountUse, findBranchOrder, hashRequest, insertOrderItems, keyConflict,
-    lockPosOrder, lockSession, newLineInput, orderPaymentStatus, orderStatus, parsePayments, pickSession, presentCheck, presentOrder,
+    loadMergedTables, lockPosOrder, lockSession, newLineInput, notifyPosOrder, orderPaymentStatus, orderStatus, parsePayments, pickSession, presentCheck, presentOrder,
     readIdempotencyKey, requireOpenSession, savePayments, type OrderRow,
 } from "../../helpers/posOrder.helper";
 import { pricePosCart, unprocessable } from "../../helpers/posPricing.helper";
@@ -39,11 +39,19 @@ export const getTables = async (req: Request, res: Response) => {
     const hallId = req.query.hallId as string | undefined;
     const rows = await db.select({ hall: halls, table: hallTables }).from(halls).innerJoin(hallTables, eq(hallTables.hallId, halls.id))
         .where(and(eq(halls.branchId, branchId), hallId ? eq(halls.id, hallId) : undefined)).orderBy(asc(halls.createdAt), asc(halls.id));
-    const open = rows.length ? await db.select({ order: posOrderColumns, captain: captainOrders.name, customer: users.name }).from(orders)
-        .innerJoin(posOrderDetails, posDetailsJoin)
+    // طلبات الفرع كله: الطاولة المدموجة قد يكون طلبها في صالة أخرى
+    const open = rows.length ? await db.select({
+        order: posOrderColumns, captain: captainOrders.name, customer: users.name,
+        table: { id: hallTables.id, number: hallTables.tblNumber, hallId: hallTables.hallId },
+    }).from(orders)
+        .innerJoin(posOrderDetails, posDetailsJoin).innerJoin(hallTables, eq(hallTables.id, posOrderDetails.tableId))
         .leftJoin(captainOrders, eq(captainOrders.id, posOrderDetails.captainId)).leftJoin(users, eq(users.id, orders.userId))
-        .where(and(inArray(posOrderDetails.tableId, rows.map((r) => r.table.id)), inArray(posOrderDetails.posStatus, [...ON_TABLE]))) : [];
-    const byTable = new Map(open.map((o) => [o.order.tableId, o]));
+        .where(and(eq(orders.branchId, branchId), inArray(posOrderDetails.posStatus, [...ON_TABLE]))) : [];
+    // كل طلب ومعه طاولاته: الأساسية ثم المدموجة معها
+    const groups = new Map(open.map((o) => [o.order.id, { ...o, tables: [o.table] }]));
+    for (const { orderId, id, number, hallId } of await loadMergedTables(db, [...groups.keys()])) groups.get(orderId!)!.tables.push({ id, number, hallId });
+    const byTable = new Map([...groups.values()].flatMap((g) => g.tables.slice(1).map((t) => [t.id, g] as const)));
+    for (const g of groups.values()) byTable.set(g.table.id, g);
 
     const result = new Map<string, { id: string; name: string; tables: object[] }>();
     for (const { hall, table } of rows.sort((a, b) => (a.hall.id === b.hall.id ? byNumber(a.table.tblNumber, b.table.tblNumber) : 0))) {
@@ -55,6 +63,10 @@ export const getTables = async (req: Request, res: Response) => {
             id: table.id, number: table.tblNumber, capacity: table.capacity,
             // reserved = marked by the admin, without an order. It can still be opened
             state: found ? (found.order.posStatus === "billing" ? "billing" : "occupied") : table.occupied ? "reserved" : "free",
+            // الطاولات التي تدفع معها حساباً واحداً، وأيها عليها الطلب نفسه
+            isMerged: !!found && found.tables.length > 1,
+            isMainTable: found && found.tables.length > 1 ? found.table.id === table.id : null,
+            mergedWith: found ? found.tables.filter((t) => t.id !== table.id) : [],
             order: found ? {
                 id: found.order.id, orderNumber: found.order.orderNumber, dailyOrderNumber: found.order.dailyOrderNumber, guests: found.order.guests,
                 openedAt: found.order.createdAt, totalAmount: found.order.totalAmount, paymentStatus: found.order.posPaymentStatus,
@@ -103,6 +115,7 @@ export const openTable = async (req: Request, res: Response) => {
         const again = await findByKey(tx);
         if (again) return { order: again, created: false };
         const { table } = await lockFreeTable(tx, branchId, tableId);
+        assertFits(table, guests);
         const captainHalls = parseJsonArray(captain?.hallIds);
         if (captainHalls.length && !captainHalls.includes(table.hallId)) throw new BadRequest(`${captain!.name} doesn't work in this hall`);
 
@@ -198,29 +211,6 @@ export const updateItem = async (req: Request, res: Response) => {
     return SuccessResponse(res, { message: quantity === 0 ? "Item removed" : "Item changed", data: await view(req, order) });
 };
 
-// POST /orders/:id/send-to-kitchen
-export const sendToKitchen = async (req: Request, res: Response) => {
-    const { branchId } = getCashier(res);
-    const { order, round, ids } = await runPosTx(async (tx) => {
-        const order = await lockDineIn(tx, branchId, req.params.id);
-        const items = await loadItems(tx, order.id);
-        const ids = items.filter((i) => !i.sentAt).map((i) => i.id);
-        if (!ids.length) throw new ConflictError("There is nothing new to send", { reason: "NOTHING_TO_SEND" });
-        const round = Math.max(0, ...items.map((i) => i.round ?? 0)) + 1;
-        const now = new Date();
-        await tx.update(orderItems).set({ round, sentAt: now }).where(inArray(orderItems.id, ids));
-        const changes = order.status === "preparing" ? {} : { status: "preparing" as const, statusChangedAt: now };
-        if (changes.status) await updatePosOrder(tx, order.id, changes);
-        return { order: { ...order, ...changes }, round, ids };
-    });
-    const data = await view(req, order);
-    const items = data.items.filter((i) => ids.includes(i.id));
-    const job = await buildKitchenJob(db, order, data, items, { round });
-    notifyPosBranch(branchId, SOCKET_EVENTS.POS_KITCHEN_ROUND, { orderId: order.id, round, printerIds: job.printerId ? [job.printerId] : [] });
-    notifyDineIn(order);
-    return SuccessResponse(res, { message: `Round ${round} sent`, data: { round, items, printJobs: [job] } });
-};
-
 // POST /orders/:id/items/:itemId/void  { quantity?, reason }
 export const voidItem = async (req: Request, res: Response) => {
     const cashier = getCashier(res);
@@ -267,7 +257,11 @@ export const moveTable = async (req: Request, res: Response) => {
     const { order, from } = await runPosTx(async (tx) => {
         const order = await lockDineIn(tx, cashier.branchId, req.params.id);
         if (order.tableId === toTableId) return { order, from: null };
-        await lockFreeTable(tx, cashier.branchId, toTableId);
+        const { table } = await lockFreeTable(tx, cashier.branchId, toTableId, order.id);
+        // الضيوف يحتفظون بباقي الطاولات المدموجة. ولو انتقلوا إلى واحدة منها تصبح هي الأساسية
+        const merged = await loadMergedTables(tx, [order.id]);
+        assertFits({ ...table, capacity: merged.reduce((n, t) => (t.id === toTableId ? n : n + t.capacity), table.capacity) }, order.guests ?? 1);
+        for (const t of merged) if (t.id === toTableId) await updatePosOrder(tx, t.sourceOrderId, { tableId: null });
         await updatePosOrder(tx, order.id, { tableId: toTableId });
         await setOccupied(tx, order.tableId, false);
         await setOccupied(tx, toTableId, true);
@@ -280,6 +274,28 @@ export const moveTable = async (req: Request, res: Response) => {
     }
     const { dineIn } = await view(req, order);
     return SuccessResponse(res, { message: "Table changed", data: { id: order.id, tableId: order.tableId, table: dineIn!.table } });
+};
+
+// POST /orders/:id/release-table  { tableId } — الضيوف تركوا طاولة مدموجة، فتصبح فاضية قبل الدفع
+export const releaseTable = async (req: Request, res: Response) => {
+    const cashier = getCashier(res);
+    const { tableId } = req.body;
+    const order = await runPosTx(async (tx) => {
+        const order = await lockDineIn(tx, cashier.branchId, req.params.id);
+        const sources = (await loadMergedTables(tx, [order.id])).filter((t) => t.id === tableId);
+        if (!sources.length) {
+            throw new ConflictError(order.tableId === tableId ? "This is the main table of the order. Move the order to another table instead" : "This table is not merged with this order", {
+                reason: "TABLE_NOT_MERGED",
+            });
+        }
+        for (const s of sources) await updatePosOrder(tx, s.sourceOrderId, { tableId: null });
+        await setOccupied(tx, tableId, false);
+        await logOrderEvent(tx, order.id, "release_table", cashier.id, { tableId });
+        return order;
+    });
+    notifyTable(cashier.branchId, tableId, "free", null);
+    const { dineIn } = await view(req, order);
+    return SuccessResponse(res, { message: "Table is free", data: { id: order.id, tableId, table: dineIn!.table, mergedTables: dineIn!.mergedTables } });
 };
 
 // POST /orders/:id/merge  { sourceOrderIds }
@@ -311,12 +327,13 @@ export const mergeOrders = async (req: Request, res: Response) => {
                 posStatus: "merged", status: "cancelled", mergedIntoId: target.id, statusChangedAt: now, cancelledAt: now,
                 cancelReason: `Merged into order #${target.dailyOrderNumber}`, cancelReasonType: "restaurant",
             });
-            await setOccupied(tx, s.tableId, false);
         }
+        // طاولات كانت مدموجة مع طلب منهم تنتقل معه. الطاولات تبقى محجوزة حتى يُقفل الطلب
+        await tx.update(posOrderDetails).set({ mergedIntoId: target.id }).where(inArray(posOrderDetails.mergedIntoId, sourceIds));
         await logOrderEvent(tx, target.id, "merge", cashier.id, { sourceOrderIds: sourceIds });
         return { order: await recalculate(tx, { ...target, guests, posDiscountIds, status }), sources };
     });
-    for (const s of sources) notifyDineIn({ ...s, posStatus: "merged" });
+    for (const s of sources) notifyPosOrder({ ...s, posStatus: "merged" });
     notifyDineIn(order);
     return SuccessResponse(res, { message: "Orders merged", data: { mergedOrderIds: sourceIds, ...(await view(req, order)) } });
 };

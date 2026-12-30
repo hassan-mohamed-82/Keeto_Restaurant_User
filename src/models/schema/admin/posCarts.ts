@@ -40,6 +40,9 @@ export const posCarts = mysqlTable("pos_carts", {
     itemsCount: int("items_count").notNull().default(0),
     totalAmount: decimal("total_amount", { precision: 10, scale: 2 }).notNull().default("0.00"),
     orderId: char("order_id", { length: 36 }),
+    // Kitchen, before payment. null = nothing was sent yet. The order keeps the same daily number
+    orderStatus: mysqlEnum("order_status", ["preparing", "ready"]),
+    dailyOrderNumber: int("daily_order_number"),
     abandonReason: varchar("abandon_reason", { length: 500 }),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow().onUpdateNow(),
@@ -70,6 +73,12 @@ export const posCartItems = mysqlTable("pos_cart_items", {
     // Price the cashier last saw, to warn when it changes
     unitPrice: decimal("unit_price", { precision: 10, scale: 2 }).notNull(),
     sort: int("sort").notNull().default(0),
+    round: int("round"),
+    sentAt: timestamp("sent_at"),
+    // Names and prices when it was sent (SentLine)
+    sentLine: json("sent_line"),
+    voidedQuantity: int("voided_quantity").notNull().default(0),
+    voidReason: varchar("void_reason", { length: 500 }),
     // Removed lines stay for the record
     removedAt: timestamp("removed_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),

@@ -10,6 +10,7 @@ import { findShiftForNow, presentShiftTimes } from "../../helpers/shiftTime.help
 import { findClosedShiftIds } from "../../helpers/shiftClosing.helper";
 import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../../helpers/posSession.helper";
 import { openFirstSession } from "./sessions";
+import { notifyDrawersChanged } from "../../services/socket/socketService";
 import { getCashier } from "../../middlewares/cashierAuth";
 import { buildShiftReport } from "../../helpers/posReport.helper";
 import type { DbTx } from "../../helpers/financialLedger.helper";
@@ -64,6 +65,7 @@ export const startShift = async (req: Request, res: Response) => {
         const session = await openFirstSession(tx, cashier, row, req.body.cashPointId, req.body.openingCash);
         return { ...presentShift(row, now), session };
     });
+    notifyDrawersChanged(cashier.branchId);
     return SuccessResponse(res, { message: "Shift started and session opened", data }, 201);
 };
 

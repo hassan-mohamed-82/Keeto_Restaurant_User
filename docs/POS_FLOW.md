@@ -45,7 +45,7 @@ Admin setup → Login → Bootstrap + menu → Start shift (opens the session)
 | **Step** | **Call** | **What it does** |
 |---|---|---|
 | 1 | `POST /auth/login` | Cashier sends `identifier` (phone, userName or email) and password. This does not start the shift |
-| 2 | `GET /bootstrap` | Loads order types, platforms, shifts, cash desks, payment accounts, printers |
+| 2 | `GET /bootstrap` | Loads order types, platforms, shifts, cash desks, payment accounts and captains. Load it again when the socket sends `bootstrap.updated`, and when the socket reconnects |
 | 3 | `GET /menu` | Loads products with POS prices. Load it again when the socket sends `menu.updated`, and when the socket reconnects |
 | 4 | `POST /shifts/start` | Cashier chooses the cash desk and enters the opening cash. **The server picks the shift by the time now**, or the cashier sends `shiftId` to choose one whose time is open (`canStart` in `/bootstrap`). It opens the session too. A shift can start early, by its `maxStartTime` minutes (30, 60…). If two shifts fit, the one that starts later is used |
 | 5 | `GET /sessions/current` | Lists my open sessions |
@@ -74,6 +74,12 @@ create cart → (print check) → checkout + pay → kitchen → ready → compl
 **A mistake after payment?** `POST /orders/:id/cancel` stops the order, then `POST /orders/:id/refund` returns the money. A completed order can be refunded too, fully or by item.
 
 **The customer needs to wait?** `POST /carts/:id/hold` saves the cart and frees the screen. Later, `GET /carts/held` shows the waiting carts, `GET /carts/:id` opens one with the items inside it, and the cashier continues from step 2 or 4 on any terminal.
+
+**Cook before payment?** `POST /orders/:id/send-to-kitchen` also takes the id of a cart, active or held, for takeaway and delivery. `GET /carts/held` then shows its `orderStatus` (`preparing`, then `ready`) until it is paid. Checkout later prints only the items the kitchen did not get, and the order keeps the same daily number.
+
+**Changing a cart that is in the kitchen?** New items can be added and sent as another round. A sent item can only be removed or reduced, with `voidReason` and the permission `pos.order.void`. Cancelling the whole cart needs a reason and `pos.order.cancel`.
+
+**The printed paper?** Every item in `printJobs` has a `pdfUrl`: the receipt, the check and the kitchen ticket as a PDF for an 80 mm printer, in the design of the admin receipt. Kitchen tickets have no prices. It is Arabic unless `lang=en` is added. Call it with the cashier token.
 
 ## 5. Takeaway from a platform (Talabat)
 
@@ -115,7 +121,7 @@ open table → add items → send to kitchen → (more rounds) → print check �
 | **Step** | **Call** | **What it does** |
 |---|---|---|
 | 1 | `GET /tables` | Shows free and busy tables |
-| 2 | `POST /orders` | Opens the table with the number of guests. Items are optional here |
+| 2 | `POST /orders` | Opens the table with the number of guests, which can't be more than its capacity. Items are optional here |
 | 3 | `POST /orders/:id/items` | Adds items. Nothing goes to the kitchen yet |
 | 4 | `POST /orders/:id/send-to-kitchen` | Prints only the new items. Repeat 3 and 4 for each round |
 | 5 | `POST /orders/:id/print-check` | Prints the check |
@@ -124,7 +130,9 @@ open table → add items → send to kitchen → (more rounds) → print check �
 
 **Before the kitchen gets an item,** `PATCH /orders/:id/items/:itemId` changes it, and quantity 0 removes it. **After that,** `POST /orders/:id/items/:itemId/void` takes it off with a reason.
 
-**Guests change place?** `POST /orders/:id/move-table`. **Two tables pay together?** `POST /orders/:id/merge`.
+**Guests change place?** `POST /orders/:id/move-table`. The order moves as it is, the old table becomes free and nothing is printed again. The new table must be free and big enough.
+
+**Two tables pay together?** `POST /orders/:id/merge` on the order that stays, with `sourceOrderIds`. Its items and guests grow, and the other orders become `merged` with a total of 0. **All the tables stay busy** and `GET /tables` shows them as merged: every one has the same `order` and lists the others in `mergedWith`. They become free together when the order is paid or cancelled. If the guests leave one of them earlier, `POST /orders/:id/release-table` frees it.
 
 **Opened the wrong table?** `POST /orders/:id/cancel` frees it.
 

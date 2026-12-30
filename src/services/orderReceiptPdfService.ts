@@ -29,12 +29,25 @@ export interface OrderReceiptData {
         unitPrice: number;
         total: number;
         variations: { name: string; price: number }[];
+        note?: string | null;
     }[];
     subtotal: number;
     discount: number;
-    deliveryFee: number;
-    serviceFee: number;
+    /** null hides the row. */
+    deliveryFee: number | null;
+    serviceFee: number | null;
     total: number;
+    // POS only. A receipt without them looks as before
+    /** Black bar under the order number, like NOT PAID. */
+    notice?: string;
+    info?: { label: string; value: string }[];
+    tax?: number | null;
+    /** Instead of Grand Total, on one part of a split bill. */
+    totalLabel?: string;
+    /** Under the grand total: what was paid, the change, what is left. */
+    payments?: { label: string; value: string; bold?: boolean }[];
+    /** The kitchen ticket: the same design with bigger items, and no money at all. */
+    kitchen?: boolean;
 }
 
 // 80mm thermal roll
@@ -169,9 +182,12 @@ function drawReceipt(doc: PDFKit.PDFDocument, data: OrderReceiptData): number {
     writeText(doc, data.orderType, MARGIN, y + 27, CONTENT, { size: 10, bold: true, align: "center" });
     y += 52;
 
+    if (data.notice) sectionTitle(data.notice);
+
     // ─── Order & customer info ──────────────
     row(t("التاريخ", "Date"), data.date);
     row(t("الوقت", "Time"), data.time);
+    for (const line of data.info ?? []) row(line.label, line.value, { bold: true });
     row(t("العميل", "Client"), data.customerName, { bold: true });
     row(t("الهاتف", "Phone"), data.customerPhone, { bold: true, size: 10 });
     row(t("طريقة الدفع", "Payment"), data.paymentName, { bold: true });
@@ -192,6 +208,25 @@ function drawReceipt(doc: PDFKit.PDFDocument, data: OrderReceiptData): number {
         row(t("علامة مميزة", "Landmark"), a.landmark);
         if (!a.street) row(t("العنوان", "Address"), a.full);
         y += 4;
+    }
+
+    // ─── Kitchen items: name and quantity only ──
+    if (data.kitchen) {
+        const qtyWidth = 40, itemWidth = CONTENT - qtyWidth;
+        writeText(doc, t("الصنف", "Item"), colX(0, itemWidth), y, itemWidth, { size: 10, bold: true, align: start });
+        writeText(doc, t("الكمية", "Qty"), colX(itemWidth, qtyWidth), y, qtyWidth, { size: 10, bold: true, align: end });
+        y += 16;
+        rule(false, 1);
+        data.items.forEach((item, index) => {
+            if (index > 0) rule(true, 0.4);
+            const h = writeText(doc, item.name, colX(0, itemWidth), y, itemWidth, { size: 12, bold: true, align: start });
+            writeText(doc, String(item.quantity), colX(itemWidth, qtyWidth), y, qtyWidth, { size: 14, bold: true, align: end });
+            y += Math.max(h, 22);
+            for (const v of item.variations) y += writeText(doc, `+ ${v.name}`, colX(6, CONTENT - 6), y, CONTENT - 6, { size: 10, align: start });
+            if (item.note) y += writeText(doc, `- ${item.note}`, colX(6, CONTENT - 6), y, CONTENT - 6, { size: 10, bold: true, align: start });
+        });
+        rule(false, 1);
+        return y + MARGIN;
     }
 
     // ─── Items table ────────────────────────
@@ -227,6 +262,7 @@ function drawReceipt(doc: PDFKit.PDFDocument, data: OrderReceiptData): number {
             }
             y += vh;
         }
+        if (item.note) y += writeText(doc, `- ${item.note}`, colX(6, CONTENT - 6), y, CONTENT - 6, { size: 8, align: start });
     });
     rule(false, 1);
 
@@ -234,16 +270,20 @@ function drawReceipt(doc: PDFKit.PDFDocument, data: OrderReceiptData): number {
     const totalRow = (label: string, value: string) => row(label, value, { size: 9.5, labelWidth: 120 });
     totalRow(t("إجمالي المنتجات", "Subtotal"), money(data.subtotal));
     if (data.discount > 0) totalRow(t("الخصم", "Discount"), `-${money(data.discount)}`);
-    totalRow(t("رسوم التوصيل", "Delivery Fee"), money(data.deliveryFee));
-    totalRow(t("رسوم الخدمة", "Service Fee"), money(data.serviceFee));
+    if (data.tax) totalRow(t("الضريبة", "Tax"), money(data.tax));
+    if (data.deliveryFee !== null) totalRow(t("رسوم التوصيل", "Delivery Fee"), money(data.deliveryFee));
+    if (data.serviceFee !== null) totalRow(t("رسوم الخدمة", "Service Fee"), money(data.serviceFee));
     y += 5;
 
     // ─── Grand total ────────────────────────
     doc.roundedRect(MARGIN, y, CONTENT, 30, 4).fill("#000000");
     const white: TextOptions = { bold: true, color: "#ffffff" };
-    writeText(doc, t("المجموع الكلي", "Grand Total"), colX(8, 90), y + 6, 90, { ...white, size: 11, align: start });
+    writeText(doc, data.totalLabel ?? t("المجموع الكلي", "Grand Total"), colX(8, 90), y + 6, 90, { ...white, size: 11, align: start });
     writeText(doc, `${money(data.total)} ${currency}`, colX(98, CONTENT - 106), y + 4, CONTENT - 106, { ...white, size: 13, align: end });
     y += 38;
+
+    for (const line of data.payments ?? []) row(line.label, line.value, { size: 9.5, labelWidth: 120, bold: line.bold });
+    if (data.payments?.length) y += 5;
 
     // ─── Footer ─────────────────────────────
     y += writeText(doc, t("شكراً لطلبكم", "Thank you for your order"), MARGIN, y, CONTENT, { size: 10, bold: true, align: "center" });

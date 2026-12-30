@@ -15,8 +15,10 @@ import {
     buildKitchenJob, buildOrderJobs, findBranchOrder, hashRequest, keyConflict, lockPosAccounts, lockPosOrder, lockSession, notifyPosOrder, orderPaymentStatus,
     orderStatus, pickSession, presentOrder, readIdempotencyKey, type OrderRow,
 } from "../../helpers/posOrder.helper";
-import { dropUnpaidChecks, logOrderEvent, notifyDineIn, setOccupied } from "../../helpers/posDineIn.helper";
+import { dropUnpaidChecks, freeTables, logOrderEvent, notifyDineIn } from "../../helpers/posDineIn.helper";
 import { addToDriver, holdsDriver, moveDelivery } from "../../helpers/posDelivery.helper";
+import { listOrders, presentListed } from "../../helpers/posOrderList.helper";
+import { orderKitchenReceipt, orderReceipt, sendReceipt, type KitchenQuery } from "../../helpers/posReceipt.helper";
 import { runPosTx } from "../../helpers/posSession.helper";
 import { posDetailsJoin, posOrderColumns, updatePosOrder } from "../../helpers/posOrderDetails.helper";
 
@@ -34,56 +36,8 @@ const notify = (order: OrderRow, changes: Partial<OrderRow> = {}) => notifyPosOr
 
 // GET /orders
 export const getOrders = async (req: Request, res: Response) => {
-    const { branchId } = getCashier(res);
-    const q = req.query as Record<string, string | undefined>;
-    const page = Math.max(1, Number(q.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(q.limit) || 20));
-    const search = q.search?.trim();
-
-    const statuses = (q.status ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    const pos = POS_ORDER_STATUSES.filter((s) => statuses.includes(s));
-    const online = VALID_ORDER_STATUSES.filter((s) => statuses.includes(s));
-    const unknown = statuses.find((s) => !(pos as string[]).includes(s) && !(online as string[]).includes(s));
-    if (unknown) throw new BadRequest(`Unknown status "${unknown}"`);
-
-    const where = and(
-        eq(orders.branchId, branchId),
-        excludeUnpaidVisaOrders(),
-        statuses.length ? or(
-            pos.length ? inArray(posOrderDetails.posStatus, pos) : undefined,
-            online.length ? and(isNull(posOrderDetails.posStatus), inArray(orders.status, online)) : undefined,
-        ) : undefined,
-        q.source === "pos" ? isNotNull(posOrderDetails.posStatus) : q.source === "online" ? isNull(posOrderDetails.posStatus) : undefined,
-        q.orderType ? eq(orders.orderType, q.orderType as "takeaway") : undefined,
-        q.sessionId ? eq(posOrderDetails.posSessionId, q.sessionId) : undefined,
-        q.groupModuleId ? eq(posOrderDetails.groupModuleId, q.groupModuleId) : undefined,
-        q.deliveryManId ? eq(orders.deliveryManId, q.deliveryManId) : undefined,
-        q.tableId ? eq(posOrderDetails.tableId, q.tableId) : undefined,
-        q.paymentStatus ? eq(posOrderDetails.posPaymentStatus, q.paymentStatus as "paid") : undefined,
-        q.from ? gte(orders.createdAt, parseFilterDate(q.from, "start")) : undefined,
-        q.to ? lte(orders.createdAt, parseFilterDate(q.to, "end")) : undefined,
-        search ? or(
-            like(orders.orderNumber, `%${search}%`), like(users.phone, `%${search}%`),
-            /^#?\d{1,6}$/.test(search) ? eq(orders.dailyOrderNumber, Number(search.replace("#", ""))) : undefined,
-        ) : undefined,
-    );
-    const [[{ n }], rows] = await Promise.all([
-        db.select({ n: count() }).from(orders).leftJoin(posOrderDetails, posDetailsJoin)
-            .leftJoin(users, eq(users.id, orders.userId)).where(where),
-        db.select({ order: posOrderColumns, customerName: users.name, tableNumber: hallTables.tblNumber }).from(orders).leftJoin(posOrderDetails, posDetailsJoin)
-            .leftJoin(users, eq(users.id, orders.userId)).leftJoin(hallTables, eq(hallTables.id, posOrderDetails.tableId)).where(where)
-            .orderBy(desc(orders.createdAt), desc(orders.id)).limit(limit).offset((page - 1) * limit),
-    ]);
-    return SuccessResponse(res, {
-        message: "Orders fetched successfully",
-        data: rows.map(({ order, customerName, tableNumber }) => ({
-            id: order.id, orderNumber: order.orderNumber, dailyOrderNumber: order.dailyOrderNumber, orderType: order.orderType,
-            orderSource: order.orderSource, status: orderStatus(order), paymentStatus: orderPaymentStatus(order),
-            groupModuleId: order.groupModuleId, deliveryManId: order.deliveryManId,
-            tableId: order.tableId, tableNumber, guests: order.guests, totalAmount: order.totalAmount, customerName: customerName ?? null, createdAt: order.createdAt,
-        })),
-        pagination: { page, limit, totalItems: n, totalPages: Math.ceil(n / limit) },
-    });
+    const { rows, pagination } = await listOrders(req.query as Record<string, string | undefined>, eq(orders.branchId, getCashier(res).branchId));
+    return SuccessResponse(res, { message: "Orders fetched successfully", data: rows.map(presentListed), pagination });
 };
 
 // GET /orders/:id
@@ -98,7 +52,7 @@ export const printOrder = async (req: Request, res: Response) => {
     const type = (req.query.type as "receipt" | "kitchen" | "void" | undefined) ?? "receipt";
     if (type === "void" && order.status !== "cancelled") throw new ConflictError("This order is not cancelled", { reason: "INVALID_TRANSITION" });
     const view = await presentOrder(db, order, extractLang(req));
-    if (type === "kitchen" && view.dineIn) {
+    if (type === "kitchen" && (view.dineIn || view.items.some((i) => i.round))) {
         // ورقة لكل جولة، بالكمية الباقية بعد الإلغاء
         const sent = view.items.filter((i) => i.round && i.quantity > 0 && (!req.query.round || i.round === Number(req.query.round)));
         const rounds = [...new Set(sent.map((i) => i.round!))];
@@ -107,6 +61,22 @@ export const printOrder = async (req: Request, res: Response) => {
         return SuccessResponse(res, { message: "Ready to print", data: { printJobs } });
     }
     return SuccessResponse(res, { message: "Ready to print", data: { printJobs: await buildOrderJobs(db, order, view, [type]) } });
+};
+
+// GET /orders/:id/receipt?lang=ar|en&checkId= — الفاتورة PDF بنفس تصميم فاتورة الأدمن
+export const getOrderReceipt = async (req: Request, res: Response) => {
+    const { branchId } = getCashier(res);
+    const order = await findBranchOrder(branchId, req.params.id);
+    if (!order.posStatus) throw new ConflictError("This is an online order. Print it from the admin panel", { reason: "ONLINE_ORDER" });
+    const { lang, checkId } = req.query as Record<string, string | undefined>;
+    sendReceipt(res, await orderReceipt(order, lang, checkId));
+};
+
+// GET /orders/:id/kitchen-receipt?round= | ?void= — ورقة المطبخ بنفس التصميم وبدون أسعار
+export const getOrderKitchenReceipt = async (req: Request, res: Response) => {
+    const order = await findBranchOrder(getCashier(res).branchId, req.params.id);
+    if (!order.posStatus) throw new ConflictError("This is an online order. Print it from the admin panel", { reason: "ONLINE_ORDER" });
+    sendReceipt(res, await orderKitchenReceipt(order, req.query as KitchenQuery));
 };
 
 // PATCH /orders/:id/status  { status }
@@ -188,7 +158,7 @@ export const cancelOrder = async (req: Request, res: Response) => {
         await updatePosOrder(tx, order.id, changes);
         if (isDineIn) {
             await dropUnpaidChecks(tx, order.id);
-            await setOccupied(tx, order.tableId, false);
+            await freeTables(tx, order);
             await logOrderEvent(tx, order.id, "cancel", cashier.id, { reason: text, totalAmount: order.totalAmount });
         }
         return { order, changes, refundDue: paid - refunded };

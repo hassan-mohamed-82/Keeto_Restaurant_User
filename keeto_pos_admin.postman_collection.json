@@ -3793,6 +3793,189 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "20. POS Orders",
+      "description": "Run these after the cashier has made an order.",
+      "item": [
+        {
+          "name": "POS orders",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) {",
+                  "    const data = pm.response.json().data;",
+                  "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                  "    save(\"posOrderId\", data?.data?.[0]?.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/pos-orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "pos-orders"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": true
+                },
+                {
+                  "key": "search",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "open,billing",
+                  "description": "open, billing, accepted, preparing, ready, out_for_delivery, delivered, completed, cancelled, refunded, merged",
+                  "disabled": true
+                },
+                {
+                  "key": "orderType",
+                  "value": "takeaway",
+                  "disabled": true
+                },
+                {
+                  "key": "paymentStatus",
+                  "value": "paid",
+                  "disabled": true
+                },
+                {
+                  "key": "branchId",
+                  "value": "{{branchId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "cashPointId",
+                  "value": "{{cashPointId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "cashierManId",
+                  "value": "{{cashierManId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Read only: the cashier changes these orders on the POS. Online orders are in /order. Saves the first order for the next requests."
+          },
+          "response": []
+        },
+        {
+          "name": "POS order numbers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/pos-orders/numbers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "pos-orders",
+                "numbers"
+              ],
+              "query": [
+                {
+                  "key": "branchId",
+                  "value": "{{branchId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Counts by POS status and by order type. Takes the same filters as the list."
+          },
+          "response": []
+        },
+        {
+          "name": "POS order details",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/pos-orders/{{posOrderId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "pos-orders",
+                "{{posOrderId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "POS order receipt (PDF)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/pos-orders/{{posOrderId}}/invoice?lang=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "pos-orders",
+                "{{posOrderId}}",
+                "invoice"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "ar",
+                  "description": "ar | en",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "The same receipt that the cashier prints."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [
@@ -3819,6 +4002,11 @@
     {
       "key": "cashierPassword",
       "value": "123456",
+      "type": "string"
+    },
+    {
+      "key": "posOrderId",
+      "value": "",
       "type": "string"
     },
     {

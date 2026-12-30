@@ -23,6 +23,7 @@ export const updateItemSchema = z.object({
 }).refine((b) => b.quantity !== undefined || b.note !== undefined, "Send quantity or note");
 export const voidItemSchema = z.object({ quantity: z.number().int().min(1).max(999).optional(), reason });
 export const moveTableSchema = z.object({ toTableId: id });
+export const releaseTableSchema = z.object({ tableId: id });
 export const mergeSchema = z.object({ sourceOrderIds: z.array(id).min(1).max(20) });
 export const printCheckSchema = z.object({ checkId: id.optional().nullable() }).default({});
 export const splitSchema = z.discriminatedUnion("mode", [

@@ -53,17 +53,23 @@ export const refreshPosMenu = (restaurantId: string | null) =>
 
 /** Many edits in a row (an import, a price list) send one notice, not one each. */
 const NOTICE_DELAY_MS = 2000;
-const pendingNotices = new Set<string | null>();
+const pendingNotices = new Set<string>();
 
-/** Tells the open POS screens to load the menu again. Call after refreshPosMenu. */
-export const announcePosMenu = (restaurantId: string | null) => {
-    if (pendingNotices.has(restaurantId)) return;
-    pendingNotices.add(restaurantId);
+const announce = (event: string, restaurantId: string | null) => {
+    const key = `${event}:${restaurantId ?? "all"}`;
+    if (pendingNotices.has(key)) return;
+    pendingNotices.add(key);
     setTimeout(() => {
-        pendingNotices.delete(restaurantId);
-        notifyPosRestaurant(restaurantId, SOCKET_EVENTS.POS_MENU_UPDATED, { changedAt: new Date() });
+        pendingNotices.delete(key);
+        notifyPosRestaurant(restaurantId, event, { changedAt: new Date() });
     }, NOTICE_DELAY_MS);
 };
+
+/** Tells the open POS screens to load the menu again. Call after refreshPosMenu. */
+export const announcePosMenu = (restaurantId: string | null) => announce(SOCKET_EVENTS.POS_MENU_UPDATED, restaurantId);
+
+/** Tells the open POS screens to load GET /pos/bootstrap again. It is never cached, so there is nothing to refresh first. */
+export const announcePosBootstrap = (restaurantId: string | null) => announce(SOCKET_EVENTS.POS_BOOTSTRAP_UPDATED, restaurantId);
 
 /** Seconds until an offer or a discount starts or ends, at most MAX_SECONDS. */
 export const secondsToNextPriceChange = async (foods: Iterable<PosFood>, now: Date = new Date()): Promise<number> => {

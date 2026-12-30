@@ -14,7 +14,7 @@ import { buildPosReport, buildSessionSlip } from "../../helpers/posReport.helper
 import { ON_TABLE } from "../../helpers/posDineIn.helper";
 import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
-import { notifyPosBranch } from "../../services/socket/socketService";
+import { notifyDrawersChanged, notifyPosBranch } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
 
 const lockOwnSession = async (tx: DbTx, cashierManId: string, id: string) => {
@@ -128,6 +128,7 @@ export const openSession = async (req: Request, res: Response) => {
         if (!shift || shift.id !== current.id) throw notStarted();
         return createSession(tx, cashier, shift, req.body.cashPointId, opening);
     });
+    notifyDrawersChanged(current.branchId);
     return SuccessResponse(res, { message: "Session opened", data }, 201);
 };
 
@@ -244,6 +245,7 @@ export const closeSession = async (req: Request, res: Response) => {
     notifyPosBranch(closed.branchId, SOCKET_EVENTS.POS_SESSION_CLOSED, {
         sessionId: req.params.id, cashPointId: closed.cashPointId, cashierManId: cashier.id,
     });
+    notifyDrawersChanged(closed.branchId);
     return SuccessResponse(res, {
         message: "Session closed",
         data: { ...(await sessionReport(cashier.id, req.params.id)), expectedCash: closed.expectedCash, note: closed.note },

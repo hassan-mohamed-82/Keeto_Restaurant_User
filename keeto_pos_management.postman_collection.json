@@ -3797,6 +3797,189 @@
               "response": []
             }
           ]
+        },
+        {
+          "name": "20. POS Orders",
+          "description": "Run these after the cashier has made an order.",
+          "item": [
+            {
+              "name": "POS orders",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"posOrderId\", data?.data?.[0]?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/pos-orders",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "pos-orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "open,billing",
+                      "description": "open, billing, accepted, preparing, ready, out_for_delivery, delivered, completed, cancelled, refunded, merged",
+                      "disabled": true
+                    },
+                    {
+                      "key": "orderType",
+                      "value": "takeaway",
+                      "disabled": true
+                    },
+                    {
+                      "key": "paymentStatus",
+                      "value": "paid",
+                      "disabled": true
+                    },
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "cashPointId",
+                      "value": "{{cashPointId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "cashierManId",
+                      "value": "{{cashierManId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "from",
+                      "value": "2026-12-01",
+                      "disabled": true
+                    },
+                    {
+                      "key": "to",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Read only: the cashier changes these orders on the POS. Online orders are in /order. Saves the first order for the next requests."
+              },
+              "response": []
+            },
+            {
+              "name": "POS order numbers",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/pos-orders/numbers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "pos-orders",
+                    "numbers"
+                  ],
+                  "query": [
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "from",
+                      "value": "2026-12-01",
+                      "disabled": true
+                    },
+                    {
+                      "key": "to",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Counts by POS status and by order type. Takes the same filters as the list."
+              },
+              "response": []
+            },
+            {
+              "name": "POS order details",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/pos-orders/{{posOrderId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "pos-orders",
+                    "{{posOrderId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "POS order receipt (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/pos-orders/{{posOrderId}}/invoice?lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "pos-orders",
+                    "{{posOrderId}}",
+                    "invoice"
+                  ],
+                  "query": [
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "The same receipt that the cashier prints."
+              },
+              "response": []
+            }
+          ]
         }
       ]
     },
@@ -4487,6 +4670,34 @@
               "response": []
             },
             {
+              "name": "Check before payment (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}/receipt?lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
               "name": "Checkout with cash",
               "event": [
                 {
@@ -4545,6 +4756,110 @@
               "response": []
             },
             {
+              "name": "Send the cart to the kitchen before payment",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"cartVersion\", data?.data?.version);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{cartId}}/send-to-kitchen",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{cartId}}",
+                    "send-to-kitchen"
+                  ]
+                },
+                "description": "The id is a cart (active or held) or an order. Only items not sent before are printed. The cart version changes."
+              },
+              "response": []
+            },
+            {
+              "name": "Kitchen ticket of the cart (PDF, no prices)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/carts/{{cartId}}/kitchen-receipt?lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "carts",
+                    "{{cartId}}",
+                    "kitchen-receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    },
+                    {
+                      "key": "round",
+                      "value": "1",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "The unpaid cart is ready",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"ready\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{cartId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{cartId}}",
+                    "status"
+                  ]
+                },
+                "description": "For a cart, only ready is accepted. Then check it out as usual."
+              },
+              "response": []
+            },
+            {
               "name": "Abandon the cart",
               "request": {
                 "method": "DELETE",
@@ -4574,7 +4889,7 @@
                     "{{cartId}}"
                   ]
                 },
-                "description": "Refused with CART_CONVERTED after checkout."
+                "description": "Refused with CART_CONVERTED after checkout. If items are in the kitchen, reason and the permission pos.order.cancel are required, and a VOID ticket is returned."
               },
               "response": []
             }
@@ -4801,6 +5116,75 @@
                     }
                   ]
                 }
+              },
+              "response": []
+            },
+            {
+              "name": "Receipt (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/receipt?lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    },
+                    {
+                      "key": "checkId",
+                      "value": "",
+                      "description": "One part of a split bill",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "The design of the admin receipt. printJobs[].pdfUrl points here."
+              },
+              "response": []
+            },
+            {
+              "name": "Kitchen ticket (PDF, no prices)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/kitchen-receipt?lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "kitchen-receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    },
+                    {
+                      "key": "round",
+                      "value": "1",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "The same design without prices."
               },
               "response": []
             },
@@ -6032,7 +6416,42 @@
                     "merge"
                   ]
                 },
-                "description": "Its items and guests move to this order, and its table is free."
+                "description": "Its items and guests move to this order. Its table stays busy, shown as merged on the table map, until this order is closed."
+              },
+              "response": []
+            },
+            {
+              "name": "Give back the merged table",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"tableId\": \"{{posTableId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/pos/orders/{{orderId}}/release-table",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "orders",
+                    "{{orderId}}",
+                    "release-table"
+                  ]
+                },
+                "description": "When the guests leave one of the merged tables before paying. The main table of the order can't be given back: use Move to another table."
               },
               "response": []
             },
@@ -6324,6 +6743,11 @@
     {
       "key": "cashierPassword",
       "value": "123456",
+      "type": "string"
+    },
+    {
+      "key": "posOrderId",
+      "value": "",
       "type": "string"
     },
     {

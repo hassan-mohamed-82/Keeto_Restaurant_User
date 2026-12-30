@@ -19,7 +19,7 @@ export const orderChecks = mysqlTable("order_checks", {
     numberIdx: uniqueIndex("uk_order_checks_number").on(t.orderId, t.number),
 }));
 
-export type PosOrderEvent = "void" | "move_table" | "merge" | "split" | "cancel";
+export type PosOrderEvent = "void" | "move_table" | "release_table" | "merge" | "split" | "cancel";
 
 /** Audit log of a POS order. */
 export const orderEvents = mysqlTable("order_events", {

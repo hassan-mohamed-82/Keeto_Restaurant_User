@@ -444,6 +444,9 @@ export const notifyPosBranch = (branchId: string, event: string, data: any) => {
     }
 };
 
+/** A drawer was opened or closed, so inUse in GET /pos/bootstrap changed for the whole branch. */
+export const notifyDrawersChanged = (branchId: string) => notifyPosBranch(branchId, SOCKET_EVENTS.POS_BOOTSTRAP_UPDATED, { changedAt: new Date() });
+
 /** Every POS terminal of the restaurant. null = of all restaurants. */
 export const notifyPosRestaurant = (restaurantId: string | null, event: string, data: any) => {
     if (io) {

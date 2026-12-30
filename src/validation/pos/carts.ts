@@ -45,6 +45,8 @@ export const createCartSchema = z.object({
 export const updateCartSchema = z.object(base).partial().extend({
     version: z.number({ required_error: "version is required" }).int(),
     items: z.array(z.union([oldLine, newLine])).max(200).optional(),
+    // Needed to remove or reduce an item that is already in the kitchen
+    voidReason: z.string().trim().max(500).optional().nullable(),
 });
 
 export const holdCartSchema = z.object({ holdLabel: z.string().trim().max(100).optional().nullable() });
@@ -108,6 +110,22 @@ export const printQuerySchema = z.object({
     type: z.enum(["receipt", "kitchen", "void"]).optional(),
     // Dine-in kitchen tickets
     round: z.string().regex(/^\d+$/).optional(),
+});
+
+/** The PDF receipt. Arabic unless lang=en. */
+export const receiptQuerySchema = z.object({
+    lang: z.enum(["ar", "en"]).optional(),
+    // One part of a split bill
+    checkId: z.string().max(36).optional(),
+});
+
+export const kitchenReceiptQuerySchema = z.object({
+    lang: z.enum(["ar", "en"]).optional(),
+    round: z.string().regex(/^[1-9]\d{0,3}$/).optional(),
+    // all, or the voided items as id:quantity
+    void: z.string().max(8000).regex(/^(all|[\w-]{1,36}:\d{1,4}(,[\w-]{1,36}:\d{1,4})*)$/).optional(),
+    reason: z.string().max(500).optional(),
+    copy: z.literal("1").optional(),
 });
 
 export type CheckoutPayment = z.infer<typeof payment>;

@@ -141,7 +141,9 @@ export const lineNote = (line: PricedLine, lang: Language) =>
     [...line.noteItems.map((n) => getLocalizedName(n, lang)), line.input.note].filter(Boolean).join(", ") || null;
 
 /** Saves the priced lines with their names and prices as they are now. Returns the new ids. */
-export const insertOrderItems = async (tx: DbTx, orderId: string, lines: PricedLine[]) => {
+export const insertOrderItems = async (
+    tx: DbTx, orderId: string, lines: PricedLine[], kitchenOf?: (lineId: string) => { round: number; sentAt: Date; voidedQuantity: number },
+) => {
     // ids مرتبة، فتظهر الأصناف في الطلب والتذكرة بنفس ترتيب السلة
     const ids = lines.map(() => uuidv4()).sort();
     if (!lines.length) return ids;
@@ -157,6 +159,7 @@ export const insertOrderItems = async (tx: DbTx, orderId: string, lines: PricedL
         addons: l.addons.map((a) => ({
             addonId: a.addonId, id: a.addonId, name: a.name, nameAr: a.nameAr, nameFr: a.nameFr, price: fromCents(a.cents), quantity: a.quantity,
         })),
+        ...kitchenOf?.(l.input.id),
         orderedWeight: l.weight, finalWeight: l.weight, weightUnit: l.weight === null ? null : l.food.row.weight_unit ?? "kg" as const,
     })));
     return ids;
@@ -236,8 +239,26 @@ export const presentCheck = (c: typeof orderChecks.$inferSelect) => ({
     status: c.paidAt ? "paid" as const : "unpaid" as const, paidAt: c.paidAt, items: parseJson<CheckItem[] | null>(c.items, null),
 });
 
+/**
+ * Tables whose order was merged into one of these orders. The guests still sit there, so a table stays
+ * with that order until it is closed. A table that was given back has no table_id on its merged order.
+ */
+export const loadMergedTables = async (conn: Db, orderIds: string[]) => {
+    if (!orderIds.length) return [];
+    const rows = await conn.select({
+        orderId: posOrderDetails.mergedIntoId, sourceOrderId: posOrderDetails.orderId,
+        id: hallTables.id, number: hallTables.tblNumber, hallId: hallTables.hallId, capacity: hallTables.capacity,
+    }).from(posOrderDetails).innerJoin(hallTables, eq(hallTables.id, posOrderDetails.tableId))
+        .where(and(inArray(posOrderDetails.mergedIntoId, orderIds), eq(posOrderDetails.posStatus, "merged")));
+    return rows.sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
+};
+
+/** "T5 + T6" on every paper of merged tables. */
+export const tableLabel = (dineIn: { table: { number: string } | null; mergedTables: { number: string }[] } | null) =>
+    [dineIn?.table, ...(dineIn?.mergedTables ?? [])].flatMap((t) => (t ? [t.number] : [])).join(" + ");
+
 export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) => {
-    const [parts, [customer], [driver], [table], [captain], checks] = await Promise.all([
+    const [parts, [customer], [driver], [table], [captain], checks, merged] = await Promise.all([
         loadOrderParts(conn, [order.id]),
         order.userId
             ? conn.select({ id: users.id, name: users.name, phone: users.phone }).from(users).where(eq(users.id, order.userId)).limit(1)
@@ -256,6 +277,7 @@ export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) =>
         order.posStatus && order.orderType === "dine_in"
             ? conn.select().from(orderChecks).where(eq(orderChecks.orderId, order.id)).orderBy(asc(orderChecks.number))
             : Promise.resolve([]),
+        order.posStatus && order.orderType === "dine_in" ? loadMergedTables(conn, [order.id]) : Promise.resolve([]),
     ]);
     const total = priceToCents(order.totalAmount);
     const paid = order.posStatus
@@ -285,6 +307,7 @@ export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) =>
         // للصالة فقط
         dineIn: order.posStatus && order.orderType === "dine_in" ? {
             table: table ?? null, guests: order.guests, captain: captain ?? null, mergedIntoId: order.mergedIntoId,
+            mergedTables: merged.map(({ id, number, hallId }) => ({ id, number, hallId })),
             checks: checks.map(presentCheck),
         } : null,
         items: parts.items.map(({ item, ...n }) => ({
@@ -329,7 +352,7 @@ export type PresentedOrder = Awaited<ReturnType<typeof presentOrder>>;
 // ─── Printing ────────────────────────────────────────────────────────────
 
 export type PrintLine = { text: string; bold?: boolean; size?: number };
-type PrintItem = {
+export type PrintItem = {
     name: string; quantity: number; weight: string | null; weightUnit: string | null; lineTotal: string; note: string | null;
     variations: { name: string; option: string }[]; addons: { name: string; quantity: number }[];
 };
@@ -376,10 +399,22 @@ export const printHeader = async (conn: Db, restaurantId: string, branchId: stri
     return { title: [{ text: r?.name ?? "", bold: true, size: 2 }, { text: b?.name ?? "" }] as PrintLine[], printerId: list.length === 1 ? list[0].id : null };
 };
 
-export const buildCheckJob = async (conn: Db, cart: { restaurantId: string; branchId: string; label: string | null }, items: PrintItem[], totals: Totals) => {
+type KitchenPaper = { round: number } | { reason: string; voids: { id: string; quantity: number }[] };
+/** The kitchen paper as a PDF, in the design of the receipt but without prices. */
+const kitchenPdf = (path: string, what: KitchenPaper | { all: "kitchen" | "void" }) => {
+    const query: Record<string, string> | null = "round" in what ? { round: String(what.round) }
+        : "voids" in what ? { void: what.voids.map((v) => `${v.id}:${v.quantity}`).join(","), reason: what.reason }
+        : what.all === "void" ? { void: "all" } : null;
+    return `/api/pos/${path}/kitchen-receipt${query ? `?${new URLSearchParams(query)}` : ""}`;
+};
+
+/** The same paper as a PDF in the design of the admin receipt. */
+const orderPdf = (orderId: string, checkId?: string) => `/api/pos/orders/${orderId}/receipt${checkId ? `?checkId=${checkId}` : ""}`;
+
+export const buildCheckJob = async (conn: Db, cart: { id: string; restaurantId: string; branchId: string; label: string | null }, items: PrintItem[], totals: Totals) => {
     const { title, printerId } = await printHeader(conn, cart.restaurantId, cart.branchId);
     return {
-        printerId, type: "check" as const, copies: 1,
+        printerId, type: "check" as const, copies: 1, pdfUrl: `/api/pos/carts/${cart.id}/receipt`,
         lines: [
             ...title, { text: `CHECK${cart.label ? ` ${cart.label}` : ""} - NOT PAID`, bold: true },
             ...items.flatMap((i) => itemLines(i, true)), ...totalLines(totals),
@@ -387,10 +422,30 @@ export const buildCheckJob = async (conn: Db, cart: { restaurantId: string; bran
     };
 };
 
+/** The kitchen paper of a cart that is not paid yet. The order will have the same number. */
+export const buildCartKitchenJob = async (
+    conn: Db, cart: { id: string; restaurantId: string; branchId: string; orderType: string; dailyOrderNumber: number | null; label: string | null; holdLabel: string | null },
+    items: PrintItem[], what: KitchenPaper,
+) => {
+    const { printerId } = await printHeader(conn, cart.restaurantId, cart.branchId);
+    const isVoid = "reason" in what;
+    const name = [cart.label, cart.holdLabel].filter(Boolean).join("  ");
+    return {
+        printerId, type: isVoid ? "void" as const : "kitchen" as const, copies: 1, round: isVoid ? undefined : what.round,
+        pdfUrl: kitchenPdf(`carts/${cart.id}`, what),
+        lines: [
+            ...(isVoid ? [{ text: "VOID", bold: true, size: 2 }] : []),
+            { text: `#${cart.dailyOrderNumber}  ${cart.orderType.toUpperCase().replace("_", " ")}`, bold: true, size: 2 },
+            ...(name ? [{ text: name, bold: true }] : []),
+            { text: isVoid ? what.reason : `Round ${what.round}` }, ...items.flatMap((i) => itemLines(i, false)),
+        ] as PrintLine[],
+    };
+};
+
 const orderHead = (order: OrderRow, view: PresentedOrder): PrintLine[] => [
     { text: `#${order.dailyOrderNumber ?? order.orderNumber}  ${String(order.orderType).toUpperCase().replace("_", " ")}`, bold: true, size: 2 },
     ...(view.dineIn ? [{
-        text: [view.dineIn.table && `Table ${view.dineIn.table.number}`, view.dineIn.guests && `Guests ${view.dineIn.guests}`, view.dineIn.captain?.name]
+        text: [tableLabel(view.dineIn) && `Table ${tableLabel(view.dineIn)}`, view.dineIn.guests && `Guests ${view.dineIn.guests}`, view.dineIn.captain?.name]
             .filter(Boolean).join("  "),
         bold: true, size: 2,
     }] : []),
@@ -404,6 +459,7 @@ export const buildKitchenJob = async (
     const isVoid = "reason" in what;
     return {
         printerId, type: isVoid ? "void" as const : "kitchen" as const, copies: 1, round: isVoid ? undefined : what.round,
+        pdfUrl: kitchenPdf(`orders/${order.id}`, isVoid ? { reason: what.reason, voids: items } : what),
         lines: [
             ...(isVoid ? [{ text: "VOID", bold: true, size: 2 }] : []), ...orderHead(order, view),
             { text: isVoid ? what.reason : `Round ${what.round}` }, ...items.flatMap((i) => itemLines(i, false)),
@@ -421,7 +477,7 @@ export const buildBillJob = async (conn: Db, order: OrderRow, view: PresentedOrd
     });
     const paid = check?.status === "paid";
     return {
-        printerId, type: paid ? "receipt" as const : "check" as const, copies: 1,
+        printerId, type: paid ? "receipt" as const : "check" as const, copies: 1, pdfUrl: orderPdf(order.id, check?.id),
         lines: [
             ...title, ...orderHead(order, view), { text: `${check ? check.label.toUpperCase() : "CHECK"} - ${paid ? "PAID" : "NOT PAID"}`, bold: true },
             ...(mine ?? items).flatMap((i) => itemLines(i, true)),
@@ -440,8 +496,9 @@ export const buildOrderJobs = async (conn: Db, order: OrderRow, view: PresentedO
     // المطبخ لا يعرف شيئاً عما لم يُرسل
     const cooked = view.dineIn ? items.filter((i) => i.sentAt) : items;
     return types.map((type) => ({
-        printerId, type, copies: 1, round: type === "kitchen" ? 1 : undefined,
-        lines: type === "receipt"
+        printerId, type, copies: 1, round: type === "kitchen" ? 1 : undefined, 
+        pdfUrl: type === "receipt" ? orderPdf(order.id) : kitchenPdf(`orders/${order.id}`, { all: type }),
+        lines: (type === "receipt"
             ? [
                 ...title, ...number, { text: order.orderNumber }, ...deliveryLines(view), ...items.flatMap((i) => itemLines(i, true)), ...totalLines({ ...view }),
                 ...view.payments.flatMap((p) => [
@@ -454,6 +511,6 @@ export const buildOrderJobs = async (conn: Db, order: OrderRow, view: PresentedO
             : [
                 ...(type === "void" ? [{ text: "CANCELLED", bold: true, size: 2 }] : []),
                 ...number, ...cooked.flatMap((i) => itemLines(i, false)),
-            ],
+            ]) as PrintLine[],
     }));
 };

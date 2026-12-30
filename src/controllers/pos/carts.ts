@@ -8,7 +8,7 @@ import {
 } from "../../models/schema";
 import { AppError, BadRequest, ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
-import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
+import { assertCashierPermission, getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 import type { DbTx } from "../../helpers/financialLedger.helper";
 import { getNextDailyOrderNumber } from "../../helpers/getNextDailyOrderNumber";
 import { extractLang, getLocalizedName, type Language } from "../../helpers/localization.helper";
@@ -17,12 +17,13 @@ import { fromCents, toCents } from "../../helpers/money.helper";
 import { loadPosModule } from "../../helpers/posCatalog.helper";
 import { assertNotBlocked, findCustomer, presentAddress, resolveZone, visibleAddresses } from "../../helpers/posDelivery.helper";
 import {
-    branchSnapshotOf, buildCheckJob, buildOrderJobs, countDiscountUse, hashRequest, insertOrderItems, keyConflict, lineNote, lockSession,
-    newLineInput, parseJson, parsePayments, pickSession, presentOrder, readIdempotencyKey, requireOpenSession, savePayments, type OrderRow,
+    branchSnapshotOf, buildCartKitchenJob, buildCheckJob, buildKitchenJob, buildOrderJobs, countDiscountUse, hashRequest, insertOrderItems, keyConflict, lineNote, lockSession,
+    newLineInput, parseJson, parsePayments, pickSession, presentOrder, readIdempotencyKey, requireOpenSession, savePayments, type OrderRow, type PrintItem,
 } from "../../helpers/posOrder.helper";
 import {
-    countCouponUses, couponUserLimit, pricePosCart, unprocessable, type CartLineInput, type PricedCart, type PricedLine,
+    countCouponUses, couponUserLimit, pricePosCart, unprocessable, type CartLineInput, type PricedCart, type PricedLine, type SentLine,
 } from "../../helpers/posPricing.helper";
+import { cartKitchenReceipt, cartReceipt, sendReceipt, type KitchenQuery } from "../../helpers/posReceipt.helper";
 import { runOpeningTx, runPosTx } from "../../helpers/posSession.helper";
 import { notifyPosBranch } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
@@ -30,32 +31,33 @@ import { insertPosOrder, posDetailsJoin, posOrderColumns } from "../../helpers/p
 
 const HOLD_HOURS = 12;
 
-const cartLabel = (n: number | null) => (n === null ? null : `H-${String(n).padStart(2, "0")}`);
+export const cartLabel = (n: number | null) => (n === null ? null : `H-${String(n).padStart(2, "0")}`);
 /** A held cart that waited too long counts as expired, without a background job. */
 const liveStatus = (c: PosCart) => (c.status === "held" && c.expiresAt && c.expiresAt <= new Date() ? "expired" : c.status);
 
-const loadLines = async (conn: DbTx | typeof db, cartId: string) => conn.select().from(posCartItems)
+export const loadLines = async (conn: DbTx | typeof db, cartId: string) => conn.select().from(posCartItems)
     .where(and(eq(posCartItems.cartId, cartId), isNull(posCartItems.removedAt)))
     .orderBy(asc(posCartItems.sort), asc(posCartItems.createdAt));
 
-const toInput = (r: PosCartItem): CartLineInput => ({
+export const toInput = (r: PosCartItem): CartLineInput => ({
     id: r.id, foodId: r.foodId, quantity: r.quantity, weight: r.weight,
     variations: parseJson(r.variations, []), addons: parseJson(r.addons, []), noteItemIds: parseJson(r.noteItemIds, []), note: r.note,
+    sent: r.sentAt ? parseJson<SentLine | null>(r.sentLine, null) : null,
 });
 
-const findCart = async (cashier: CashierMan, id: string) => {
+export const findCart = async (cashier: CashierMan, id: string) => {
     const [cart] = await db.select().from(posCarts)
         .where(and(eq(posCarts.id, id), eq(posCarts.branchId, cashier.branchId))).limit(1);
     if (!cart) throw new NotFound("Cart not found");
     return cart;
 };
 
-const lockCart = async (tx: DbTx, id: string) => {
+export const lockCart = async (tx: DbTx, id: string) => {
     const [cart] = await tx.select().from(posCarts).where(eq(posCarts.id, id)).limit(1).for("update");
     return cart;
 };
 
-const assertUsable = (cart: PosCart) => {
+export const assertUsable = (cart: PosCart) => {
     const status = liveStatus(cart);
     if (status === "converted") {
         throw new ConflictError("This cart already became an order", { reason: "CART_CONVERTED", orderId: cart.orderId });
@@ -65,9 +67,9 @@ const assertUsable = (cart: PosCart) => {
     }
 };
 
-const notify = (cart: Pick<PosCart, "id" | "branchId" | "status" | "version" | "holdNumber">) =>
+export const notifyCart = (cart: Pick<PosCart, "id" | "branchId" | "status" | "version" | "holdNumber" | "orderStatus">) =>
     notifyPosBranch(cart.branchId, SOCKET_EVENTS.POS_CART_UPDATED, {
-        id: cart.id, label: cartLabel(cart.holdNumber), status: cart.status, version: cart.version,
+        id: cart.id, label: cartLabel(cart.holdNumber), status: cart.status, version: cart.version, orderStatus: cart.orderStatus,
     });
 
 const loadParty = async (cart: Pick<PosCart, "userId" | "addressId">) => {
@@ -81,10 +83,10 @@ const loadParty = async (cart: Pick<PosCart, "userId" | "addressId">) => {
 const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCart, lang: Language) => {
     const { customer, address } = await loadParty(cart);
     const byId = new Map(priced.lines.map((l) => [l.input.id, l]));
-    // صنف وقف بيعه: اسمه يظهر حتى يعرف الكاشير ما الذي يحذفه
-    const missing = rows.filter((r) => !byId.has(r.id)).map((r) => r.foodId);
-    const stopped = new Map((missing.length
-        ? await db.select({ id: food.id, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr }).from(food).where(inArray(food.id, missing))
+    // الصورة، واسم صنف وقف بيعه حتى يعرف الكاشير ما الذي يحذفه
+    const foods = new Map((rows.length
+        ? await db.select({ id: food.id, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr, image: food.image }).from(food)
+            .where(inArray(food.id, rows.map((r) => r.foodId)))
         : []).map((f) => [f.id, f]));
     return {
         id: cart.id,
@@ -92,6 +94,9 @@ const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCar
         holdLabel: cart.holdLabel,
         version: cart.version,
         status: liveStatus(cart),
+        // null = لم يُرسل شيء للمطبخ بعد
+        orderStatus: cart.orderStatus,
+        dailyOrderNumber: cart.dailyOrderNumber,
         orderType: cart.orderType,
         groupModuleId: cart.groupModuleId,
         customer,
@@ -102,9 +107,10 @@ const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCar
         items: rows.map((r) => {
             const line = byId.get(r.id);
             const input = toInput(r);
-            const known = line?.food ?? stopped.get(r.foodId);
+            const known = line?.food ?? foods.get(r.foodId);
             return {
-                id: r.id, foodId: r.foodId, name: known ? getLocalizedName(known, lang) : null, quantity: r.quantity,
+                id: r.id, foodId: r.foodId, name: known ? getLocalizedName(known, lang) : null,
+                image: foods.get(r.foodId)?.image || null, quantity: r.quantity,
                 weight: line ? line.weight : r.weight, unitPrice: line ? fromCents(line.unitCents) : r.unitPrice,
                 lineTotal: line ? fromCents(line.lineCents) : "0.00", available: !!line,
                 variations: input.variations.map((v) => {
@@ -121,6 +127,9 @@ const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCar
                 noteItemIds: input.noteItemIds,
                 noteItems: line?.noteItems.map((n) => ({ id: n.id, name: getLocalizedName(n, lang) })) ?? [],
                 note: r.note,
+                round: r.round,
+                sentAt: r.sentAt,
+                voidedQuantity: r.voidedQuantity,
             };
         }),
         subtotal: fromCents(priced.subtotal),
@@ -137,7 +146,7 @@ const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCar
 
 type CartHead = Pick<PosCart, "restaurantId" | "branchId" | "orderType" | "groupModuleId" | "couponCode" | "userId" | "addressId">;
 
-const price = async (cart: CartHead, lines: CartLineInput[], lenient = false) => {
+export const price = async (cart: CartHead, lines: CartLineInput[], lenient = false) => {
     const platform = await loadPosModule(cart.restaurantId, cart.branchId, cart.orderType, cart.groupModuleId);
     const { address } = await loadParty({ userId: null, addressId: cart.orderType === "delivery" ? cart.addressId : null });
     let deliveryError: string | null = null;
@@ -164,7 +173,7 @@ const checkParty = async (cashier: CashierMan, head: Pick<CartHead, "orderType" 
     if (!list.some((a) => a.id === head.addressId)) throw new NotFound("Address not found");
 };
 
-const loadView = async (id: string, priced: PricedCart, lang: Language) => {
+export const loadView = async (id: string, priced: PricedCart, lang: Language) => {
     const [[cart], rows] = await Promise.all([db.select().from(posCarts).where(eq(posCarts.id, id)), loadLines(db, id)]);
     return presentCart(cart, rows, priced, lang);
 };
@@ -192,7 +201,7 @@ const lineValues = (cartId: string, line: PricedLine, sort: number) => ({
     variations: line.input.variations, addons: line.input.addons, noteItemIds: line.input.noteItemIds, note: line.input.note || null,
     unitPrice: fromCents(line.unitCents), sort,
 });
-const cartTotals = (priced: PricedCart) => ({
+export const cartTotals = (priced: PricedCart) => ({
     itemsCount: priced.lines.reduce((t, l) => t + l.input.quantity, 0), totalAmount: fromCents(priced.total),
 });
 
@@ -216,12 +225,42 @@ export const createCart = async (req: Request, res: Response) => {
     return SuccessResponse(res, { message: "Cart created", data: await loadView(id, priced, extractLang(req)) }, 201);
 };
 
+/** Names and choices of priced lines, for the check and the kitchen ticket. */
+export const printItems = (lines: PricedLine[], lang: Language): PrintItem[] => lines.map((l) => ({
+    name: getLocalizedName(l.food, lang), quantity: l.input.quantity, weight: l.weight, weightUnit: l.food.row.weight_unit,
+    lineTotal: fromCents(l.lineCents), note: lineNote(l, lang),
+    variations: l.options.map((o) => ({ name: getLocalizedName(o.variation, lang), option: getLocalizedName(o, lang) })),
+    addons: l.addons.map((a) => ({ name: getLocalizedName(a, lang), quantity: a.quantity })),
+}));
+
+/** The choices of a line in one fixed form, to see if they changed. */
+const choicesOf = (l: CartLineInput) => JSON.stringify([
+    l.weight === null ? null : Number(l.weight), l.variations.flatMap((v) => v.optionIds.map((o) => `${v.variationId}:${o}`)).sort(),
+    l.addons.map((a) => `${a.addonId}:${a.quantity}`).sort(), [...l.noteItemIds].sort(), l.note || null,
+]);
+
+/** What the kitchen must stop: sent lines that were removed, or have a smaller quantity. */
+const findVoids = (before: CartLineInput[], after: CartLineInput[]) => before.filter((l) => l.sent).flatMap((old) => {
+    const now = after.find((l) => l.id === old.id);
+    if (now && (now.quantity > old.quantity || choicesOf(now) !== choicesOf(old))) {
+        throw new ConflictError("This item is already in the kitchen. Add the change as a new item", { reason: "ITEM_ALREADY_SENT", itemId: old.id });
+    }
+    const quantity = old.quantity - (now?.quantity ?? 0);
+    return quantity > 0 ? [{ line: old, quantity }] : [];
+});
+
+const buildVoidJob = (cart: PosCart, voids: ReturnType<typeof findVoids>, reason: string, lang: Language) => buildCartKitchenJob(
+    db, { ...cart, label: cartLabel(cart.holdNumber) },
+    voids.flatMap(({ line, quantity }) => printItems([{ ...line.sent!, input: { ...line, quantity }, unitCents: 0, lineCents: 0 }], lang)),
+    { reason, voids: voids.map(({ line, quantity }) => ({ id: line.id, quantity })) },
+);
+
 // PUT /carts/:id — items هي القائمة الكاملة
 export const updateCart = async (req: Request, res: Response) => {
     const cashier = getCashier(res);
     await requireOpenSession(cashier);
     const lang = extractLang(req);
-    const { version, items, groupModuleId, couponCode, customerId, addressId } = req.body;
+    const { version, items, groupModuleId, couponCode, customerId, addressId, voidReason } = req.body;
 
     const cart = await findCart(cashier, req.params.id);
     assertUsable(cart);
@@ -250,6 +289,15 @@ export const updateCart = async (req: Request, res: Response) => {
             };
         });
     }
+    const voids = findVoids(rows.map(toInput), lines);
+    if (voids.length) {
+        assertCashierPermission(cashier, "pos.order.void");
+        if (!voidReason) throw new BadRequest("voidReason is required to remove an item that is in the kitchen", { reason: "VOID_REASON_REQUIRED" });
+    }
+    // الأصناف المرسلة لها سعر المنصة وقت الإرسال
+    if (groupModuleId !== undefined && (groupModuleId || null) !== cart.groupModuleId && lines.some((l) => l.sent)) {
+        throw new ConflictError("The platform can't change after items were sent to the kitchen", { reason: "ITEM_ALREADY_SENT" });
+    }
     const orderType: PosCart["orderType"] = req.body.orderType ?? cart.orderType;
     const userId: string | null = customerId === undefined ? cart.userId : customerId;
     // عميل آخر أو نوع آخر: العنوان القديم لا يخصه
@@ -270,6 +318,10 @@ export const updateCart = async (req: Request, res: Response) => {
         for (const r of rows) {
             if (!kept.has(r.id)) await tx.update(posCartItems).set({ removedAt: new Date() }).where(eq(posCartItems.id, r.id));
         }
+        for (const { line, quantity } of voids) {
+            await tx.update(posCartItems).set({ voidedQuantity: sql`${posCartItems.voidedQuantity} + ${quantity}`, voidReason })
+                .where(eq(posCartItems.id, line.id));
+        }
         for (const [i, line] of priced.lines.entries()) {
             const values = lineValues(cart.id, line, i);
             if (old.has(line.input.id)) await tx.update(posCartItems).set(values).where(eq(posCartItems.id, line.input.id));
@@ -280,11 +332,17 @@ export const updateCart = async (req: Request, res: Response) => {
         return true;
     });
     if (!saved) throw await changed();
-    if (cart.status === "held") notify({ ...cart, status: "active", version: version + 1 });
-    return SuccessResponse(res, { message: "Cart updated", data: await loadView(cart.id, priced, lang) });
+    if (cart.status === "held" || cart.orderStatus) notifyCart({ ...cart, status: "active", version: version + 1 });
+    return SuccessResponse(res, {
+        message: "Cart updated",
+        data: {
+            ...(await loadView(cart.id, priced, lang)),
+            ...(voids.length ? { printJobs: [await buildVoidJob(cart, voids, voidReason, lang)] } : {}),
+        },
+    });
 };
 
-// GET /carts/held?search&page&limit
+// GET /carts/held?search&page&limit — ومعها السلال المرسلة للمطبخ ولم تُدفع، حتى لو لم تُحجز
 export const getHeldCarts = async (req: Request, res: Response) => {
     const { branchId } = getCashier(res);
     const page = Math.max(1, Number(req.query.page) || 1);
@@ -293,20 +351,26 @@ export const getHeldCarts = async (req: Request, res: Response) => {
     const number = /^(?:h-?)?0*(\d{1,9})$/i.exec(search)?.[1];
 
     const where = and(
-        eq(posCarts.branchId, branchId), eq(posCarts.status, "held"), gt(posCarts.expiresAt, new Date()),
-        search ? or(like(posCarts.holdLabel, `%${search}%`), number ? eq(posCarts.holdNumber, Number(number)) : undefined) : undefined,
+        eq(posCarts.branchId, branchId),
+        or(
+            and(eq(posCarts.status, "held"), or(isNull(posCarts.expiresAt), gt(posCarts.expiresAt, new Date()))),
+            and(eq(posCarts.status, "active"), isNotNull(posCarts.orderStatus)),
+        ),
+        search ? or(like(posCarts.holdLabel, `%${search}%`), number ? eq(posCarts.holdNumber, Number(number)) : undefined,
+            /^#?\d{1,9}$/.test(search) ? eq(posCarts.dailyOrderNumber, Number(search.replace("#", ""))) : undefined) : undefined,
     );
     const [[{ n }], rows] = await Promise.all([
         db.select({ n: count() }).from(posCarts).where(where),
         db.select({ cart: posCarts, heldBy: cashierMen.name, customerName: users.name, customerPhone: users.phone }).from(posCarts)
             .leftJoin(users, eq(users.id, posCarts.userId))
             .leftJoin(cashierMen, eq(cashierMen.id, posCarts.heldBy)).where(where)
-            .orderBy(desc(posCarts.heldAt), desc(posCarts.id)).limit(limit).offset((page - 1) * limit),
+            .orderBy(desc(sql`COALESCE(${posCarts.heldAt}, ${posCarts.updatedAt})`), desc(posCarts.id)).limit(limit).offset((page - 1) * limit),
     ]);
     return SuccessResponse(res, {
         message: "Held carts fetched successfully",
         data: rows.map(({ cart, heldBy, customerName, customerPhone }) => ({
-            id: cart.id, label: cartLabel(cart.holdNumber), holdLabel: cart.holdLabel, orderType: cart.orderType,
+            id: cart.id, label: cartLabel(cart.holdNumber), holdLabel: cart.holdLabel, status: cart.status,
+            orderStatus: cart.orderStatus, dailyOrderNumber: cart.dailyOrderNumber, orderType: cart.orderType,
             groupModuleId: cart.groupModuleId, itemsCount: cart.itemsCount, totalAmount: cart.totalAmount, heldAt: cart.heldAt, heldBy,
             customer: cart.userId ? { id: cart.userId, name: customerName, phone: customerPhone } : null,
         })),
@@ -335,7 +399,7 @@ export const holdCart = async (req: Request, res: Response) => {
         const now = new Date();
         const taken = new Set((await tx.select({ n: posCarts.holdNumber, id: posCarts.id }).from(posCarts).where(and(
             eq(posCarts.branchId, locked.branchId), isNotNull(posCarts.holdNumber),
-            or(eq(posCarts.status, "active"), and(eq(posCarts.status, "held"), gt(posCarts.expiresAt, now))),
+            or(eq(posCarts.status, "active"), and(eq(posCarts.status, "held"), or(isNull(posCarts.expiresAt), gt(posCarts.expiresAt, now)))),
             // سلة نشطة منسية لا تحجز رقمها للأبد
             gt(posCarts.updatedAt, new Date(now.getTime() - 24 * 3600_000)),
         ))).filter((r) => r.id !== locked.id).map((r) => r.n));
@@ -345,16 +409,17 @@ export const holdCart = async (req: Request, res: Response) => {
         }
         const changes = {
             status: "held" as const, holdNumber, holdLabel: req.body.holdLabel || locked.holdLabel, heldAt: now, heldBy: cashier.id,
-            expiresAt: new Date(now.getTime() + HOLD_HOURS * 3600_000), version: locked.version + 1,
+            // أكل يتحضر: لا تنتهي وحدها
+            expiresAt: locked.orderStatus ? null : new Date(now.getTime() + HOLD_HOURS * 3600_000), version: locked.version + 1,
         };
         await tx.update(posCarts).set(changes).where(eq(posCarts.id, locked.id));
         return { ...locked, ...changes };
     });
-    notify(cart);
+    notifyCart(cart);
     return SuccessResponse(res, {
         message: "Cart held",
         data: {
-            id: cart.id, label: cartLabel(cart.holdNumber), holdLabel: cart.holdLabel, status: cart.status,
+            id: cart.id, label: cartLabel(cart.holdNumber), holdLabel: cart.holdLabel, status: cart.status, orderStatus: cart.orderStatus,
             version: cart.version, heldAt: cart.heldAt, expiresAt: cart.expiresAt,
         },
     });
@@ -364,15 +429,22 @@ export const holdCart = async (req: Request, res: Response) => {
 export const abandonCart = async (req: Request, res: Response) => {
     const cashier = getCashier(res);
     await findCart(cashier, req.params.id);
-    const cart = await runPosTx(async (tx) => {
+    const { cart, sent } = await runPosTx(async (tx) => {
         const locked = await lockCart(tx, req.params.id);
         assertUsable(locked);
+        const sent = (await loadLines(tx, locked.id)).filter((r) => r.sentAt).map(toInput);
+        // أكل اتحضر ولم يُدفع: مثل إلغاء طلب
+        if (locked.orderStatus) {
+            assertCashierPermission(cashier, "pos.order.cancel");
+            if (!req.body.reason) throw new BadRequest("reason is required: this cart is in the kitchen", { reason: "VOID_REASON_REQUIRED" });
+        }
         const changes = { status: "abandoned" as const, abandonReason: req.body.reason || null, version: locked.version + 1 };
         await tx.update(posCarts).set(changes).where(eq(posCarts.id, locked.id));
-        return { ...locked, ...changes };
+        return { cart: { ...locked, ...changes }, sent };
     });
-    notify(cart);
-    return SuccessResponse(res, { message: "Cart abandoned", data: { id: cart.id, status: cart.status } });
+    notifyCart(cart);
+    const printJobs = sent.length ? [await buildVoidJob(cart, findVoids(sent, []), cart.abandonReason!, extractLang(req))] : [];
+    return SuccessResponse(res, { message: "Cart abandoned", data: { id: cart.id, status: cart.status, printJobs } });
 };
 
 // POST /carts/:id/print-check
@@ -383,24 +455,41 @@ export const printCheck = async (req: Request, res: Response) => {
     const priced = await price(cart, (await loadLines(db, cart.id)).map(toInput));
     if (!priced.lines.length) throw new ConflictError("The cart is empty", { reason: "CART_EMPTY" });
 
-    const job = await buildCheckJob(db, { ...cart, label: cartLabel(cart.holdNumber) }, priced.lines.map((l) => ({
-        name: getLocalizedName(l.food, lang), quantity: l.input.quantity, weight: l.weight, weightUnit: l.food.row.weight_unit,
-        lineTotal: fromCents(l.lineCents), note: lineNote(l, lang),
-        variations: l.options.map((o) => ({ name: getLocalizedName(o.variation, lang), option: getLocalizedName(o, lang) })),
-        addons: l.addons.map((a) => ({ name: getLocalizedName(a, lang), quantity: a.quantity })),
-    })), {
+    const job = await buildCheckJob(db, { ...cart, label: cartLabel(cart.holdNumber) }, printItems(priced.lines, lang), {
         subtotal: fromCents(priced.subtotal), discountAmount: fromCents(priced.discount),
         taxAmount: fromCents(priced.tax), deliveryFee: fromCents(priced.deliveryFee), totalAmount: fromCents(priced.total),
     });
     return SuccessResponse(res, { message: "Check ready to print", data: { printJobs: [job] } });
 };
 
+// GET /carts/:id/receipt?lang=ar|en — نفس ورقة print-check، PDF بتصميم فاتورة الأدمن
+export const getCartReceipt = async (req: Request, res: Response) => {
+    const cart = await findCart(getCashier(res), req.params.id);
+    assertUsable(cart);
+    const priced = await price(cart, (await loadLines(db, cart.id)).map(toInput));
+    if (!priced.lines.length) throw new ConflictError("The cart is empty", { reason: "CART_EMPTY" });
+    sendReceipt(res, await cartReceipt(cart, priced, await loadView(cart.id, priced, "en"), req.query.lang));
+};
+
+// GET /carts/:id/kitchen-receipt?round= | ?void= — ورقة المطبخ PDF بدون أسعار، حتى بعد الدفع أو الإلغاء
+export const getCartKitchenReceipt = async (req: Request, res: Response) => {
+    const cart = await findCart(getCashier(res), req.params.id);
+    sendReceipt(res, await cartKitchenReceipt(cart, cartLabel(cart.holdNumber), req.query as KitchenQuery));
+};
+
 const checkoutAnswer = async (order: OrderRow, cartId: string, lang: Language) => {
     const view = await presentOrder(db, order, lang);
+    // ما وصل المطبخ قبل الدفع لا يُطبع مرة ثانية
+    const before = Math.max(0, ...(await loadLines(db, cartId)).map((r) => r.round ?? 0));
+    const added = view.items.filter((i) => (i.round ?? 0) > before);
+    const printJobs = before ? [
+        ...(added.length ? [await buildKitchenJob(db, order, view, added, { round: before + 1 })] : []),
+        ...(await buildOrderJobs(db, order, view, ["receipt"])),
+    ] : await buildOrderJobs(db, order, view, ["kitchen", "receipt"]);
     return {
         cartId, order: view,
         change: fromCents(view.payments.reduce((t, p) => t + toCents(p.change), 0)),
-        printJobs: await buildOrderJobs(db, order, view, ["kitchen", "receipt"]),
+        printJobs,
     };
 };
 
@@ -431,7 +520,8 @@ export const checkoutCart = async (req: Request, res: Response) => {
     if (isDelivery && !cart.addressId) throw unprocessable("Choose the delivery address first", "ADDRESS_REQUIRED");
     const customer = cart.userId ? await findCustomer(db, cart.restaurantId, cart.userId) : null;
     if (customer) await assertNotBlocked(db, cart.restaurantId, customer);
-    const priced = await price(cart, (await loadLines(db, cart.id)).map(toInput));
+    const rows = await loadLines(db, cart.id);
+    const priced = await price(cart, rows.map(toInput));
     const { platform, address, zone } = priced;
     if (isDelivery && (!address || !zone)) throw unprocessable("Choose the delivery address first", "ADDRESS_REQUIRED");
     if (!priced.lines.length) throw new ConflictError("The cart is empty", { reason: "CART_EMPTY" });
@@ -457,6 +547,9 @@ export const checkoutCart = async (req: Request, res: Response) => {
         db.select().from(restaurantSettings).where(eq(restaurantSettings.restaurantId, cart.restaurantId)).limit(1),
         db.select().from(branches).where(eq(branches.id, cart.branchId)).limit(1),
     ]);
+    const lastRound = Math.max(0, ...rows.map((r) => r.round ?? 0));
+    // السلة كانت في المطبخ: الطلب يكمل من نفس الحالة، والأصناف الجديدة جولة أخرى
+    const kitchen = lastRound ? rows.some((r) => !r.round) ? "preparing" as const : null : "accepted" as const;
     const orderId = uuidv4();
     const result = await runPosTx(async (tx) => {
         const session = await lockSession(tx, sessionId, cart.branchId);
@@ -482,7 +575,7 @@ export const checkoutCart = async (req: Request, res: Response) => {
         await countDiscountUse(tx, priced.discountIds);
 
         const now = new Date();
-        const daily = await getNextDailyOrderNumber(tx, cart.restaurantId, settings, now, "pos");
+        const daily = locked.dailyOrderNumber ?? await getNextDailyOrderNumber(tx, cart.restaurantId, settings, now, "pos");
         const percentage = priced.coupon?.discountType === "percentage";
         await insertPosOrder(tx, {
             id: orderId,
@@ -509,12 +602,12 @@ export const checkoutCart = async (req: Request, res: Response) => {
             paymentMethod: onDelivery ? await findCashPaymentMethodId(tx) : null,
             taxAmount: fromCents(priced.tax), includedTaxAmount: fromCents(priced.includedTax), taxDetails: priced.taxLines,
             totalAmount: fromCents(priced.total),
-            status: "accepted", statusChangedAt: now, paymentStatus: isDue || onDelivery ? null : "paid",
+            status: lastRound ? "preparing" : "accepted", statusChangedAt: now, paymentStatus: isDue || onDelivery ? null : "paid",
             dailyOrderNumber: daily, durationOrderPreparing: (isDelivery ? settings?.maxDeliveryTime : settings?.maxTakeAwayTime) ?? 25,
             branchSnapshot: branchSnapshotOf(branch),
             createdAt: now,
         }, {
-            posStatus: "accepted", posPaymentStatus: isDue ? "due" : onDelivery ? "unpaid" : "paid",
+            posStatus: kitchen ?? locked.orderStatus ?? "preparing", posPaymentStatus: isDue ? "due" : onDelivery ? "unpaid" : "paid",
             posSessionId: session.id, cashierManId: cashier.id, groupModuleId: platform?.id ?? null, isPlatformDue: isDue, posRequestHash: hash,
         });
         if (priced.coupon && customer) {
@@ -523,7 +616,11 @@ export const checkoutCart = async (req: Request, res: Response) => {
                 discountAmount: fromCents(priced.coupon.discountType === "free_delivery" ? priced.fullDeliveryFee : priced.discount),
             });
         }
-        await insertOrderItems(tx, orderId, priced.lines);
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        await insertOrderItems(tx, orderId, priced.lines, lastRound ? (id) => {
+            const row = byId.get(id)!;
+            return { round: row.round ?? lastRound + 1, sentAt: row.sentAt ?? now, voidedQuantity: row.voidedQuantity };
+        } : undefined);
         await savePayments(tx, { session, orderId, cashierManId: cashier.id, payments });
         await tx.update(posCarts).set({ status: "converted", orderId, version: locked.version + 1 }).where(eq(posCarts.id, cart.id));
         const [order] = await tx.select(posOrderColumns).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(eq(orders.id, orderId));
@@ -536,7 +633,7 @@ export const checkoutCart = async (req: Request, res: Response) => {
 
     const { order, created } = result;
     if (created) {
-        notify({ ...cart, status: "converted", version: cart.version + 1 });
+        notifyCart({ ...cart, status: "converted", version: cart.version + 1 });
         notifyPosBranch(cart.branchId, SOCKET_EVENTS.POS_ORDER_CREATED, {
             id: order.id, orderNumber: order.orderNumber, dailyOrderNumber: order.dailyOrderNumber, orderType: order.orderType, source: "pos",
         });

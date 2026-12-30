@@ -20,11 +20,18 @@ export interface CartLineInput {
     addons: { addonId: string; quantity: number }[];
     noteItemIds: string[];
     note: string | null;
+    /** Already in the kitchen: its names and prices stay as they were. */
+    sent?: SentLine | null;
 }
+
+type ResolvedLine = Omit<PricedLine, "baseCents" | "unitCents" | "lineCents">;
+/** What a priced line needs from the product after it was sent. */
+export type LineFood = LocalNames & { id: string; row: Pick<PosFood["row"], "weight_unit"> };
+export type SentLine = Omit<ResolvedLine, "input"> & { baseCents: number; discountIds: string[] };
 
 export interface PricedLine {
     input: CartLineInput;
-    food: PosFood;
+    food: LineFood;
     weight: string | null;
     /** Base price after the product discount or offer (per unit, or per weight unit). */
     baseCents: number;
@@ -61,7 +68,7 @@ export const unprocessable = (message: string, reason: string, extra: object = {
     new AppError(message, 422, { reason, ...extra });
 
 /** Checks the choices of one line against the menu. Throws with a message for the cashier. */
-const resolveLine = (line: CartLineInput, food: PosFood | undefined): Omit<PricedLine, "baseCents" | "unitCents" | "lineCents"> => {
+const resolveLine = (line: CartLineInput, food: PosFood | undefined): ResolvedLine & { food: PosFood } => {
     const fail = (message: string): never => {
         throw unprocessable(message, "FOOD_UNAVAILABLE", { itemId: line.id, foodId: line.foodId });
     };
@@ -127,7 +134,13 @@ const resolveLine = (line: CartLineInput, food: PosFood | undefined): Omit<Price
     };
 };
 
-const lineTotal = (line: ReturnType<typeof resolveLine>, baseCents: number) => {
+export const toSentLine = (line: PricedLine, discountIds: string[]): SentLine => ({
+    food: { id: line.food.id, name: line.food.name, nameAr: line.food.nameAr, nameFr: line.food.nameFr, row: { weight_unit: line.food.row.weight_unit } },
+    weight: line.weight, options: line.options, addons: line.addons, noteItems: line.noteItems,
+    optionsCents: line.optionsCents, addonsCents: line.addonsCents, baseCents: line.baseCents, discountIds,
+});
+
+const lineTotal = (line: ResolvedLine, baseCents: number) => {
     if (line.weight === null) return (baseCents + line.optionsCents + line.addonsCents) * line.input.quantity;
     const extras = [
         ...line.options.map((o) => ({ price: o.cents / 100, priceMode: o.priceMode })),
@@ -192,13 +205,18 @@ export const pricePosCart = async (params: {
 }): Promise<PricedCart> => {
     const { restaurantId, branchId, orderType, platform, couponCode, lenient } = params;
     const [{ foods }, discounts] = await Promise.all([
-        loadPosCatalog({ restaurantId, branchId, orderType, platform, foodIds: [...new Set(params.lines.map((l) => l.foodId))] }),
+        loadPosCatalog({ restaurantId, branchId, orderType, platform, foodIds: [...new Set(params.lines.filter((l) => !l.sent).map((l) => l.foodId))] }),
         getPosDiscounts(restaurantId),
     ]);
 
     const unavailable: PricedCart["unavailable"] = [];
-    const resolved: ReturnType<typeof resolveLine>[] = [];
+    const resolved: (ReturnType<typeof resolveLine> | (ResolvedLine & { fixedCents: number }))[] = [];
     for (const line of params.lines) {
+        if (line.sent) {
+            const { baseCents, discountIds: _ids, ...sent } = line.sent;
+            resolved.push({ ...sent, input: line, fixedCents: baseCents });
+            continue;
+        }
         try {
             resolved.push(resolveLine(line, foods.get(line.foodId)));
         } catch (err: any) {
@@ -208,10 +226,10 @@ export const pricePosCart = async (params: {
     }
 
     // الخصومات لها حد أدنى للطلب، فنحسب الإجمالي قبلها أولاً (مثل الطلب الأونلاين)
-    const before = resolved.reduce((t, l) => t + lineTotal(l, l.food.offerCents ?? l.food.cents), params.priorCents ?? 0);
+    const before = resolved.reduce((t, l) => t + lineTotal(l, "fixedCents" in l ? l.fixedCents : l.food.offerCents ?? l.food.cents), params.priorCents ?? 0);
     const state = { remainingMaxDiscounts: new Map<string, number>(), appliedDiscounts: new Set<string>() };
     const lines = resolved.map((l): PricedLine => {
-        const baseCents = l.food.offerCents ?? Math.round(applyPriorityDiscount(
+        const baseCents = "fixedCents" in l ? l.fixedCents : l.food.offerCents ?? Math.round(applyPriorityDiscount(
             { id: l.food.id, discountType: l.food.row.discount_type, discountValue: l.food.row.discount_value },
             l.food.cents / 100, before / 100, discounts, state, true
         ).price * 100);
@@ -252,7 +270,10 @@ export const pricePosCart = async (params: {
     const tax = priceToCents(taxes.taxAmount);
     return {
         lines, unavailable, coupon, couponError, subtotal, discount, tax,
-        discountIds: discounts.filter((d) => state.appliedDiscounts.has(d.discount.id)).map((d) => d.discount.discountId)
+        discountIds: [
+            ...discounts.filter((d) => state.appliedDiscounts.has(d.discount.id)).map((d) => d.discount.discountId),
+            ...params.lines.flatMap((l) => l.sent?.discountIds ?? []),
+        ]
             .filter((id, i, all) => all.indexOf(id) === i),
         includedTax: priceToCents(taxes.includedTaxAmount), taxLines: taxes.taxes,
         deliveryFee, fullDeliveryFee, total: subtotal - discount + tax + deliveryFee,

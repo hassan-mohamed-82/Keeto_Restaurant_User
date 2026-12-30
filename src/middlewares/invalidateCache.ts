@@ -1,17 +1,22 @@
 import { Request, Response, NextFunction } from "express";
 import redis from "../config/redis";
-import { announcePosMenu, refreshPosMenu } from "../helpers/posMenuCache.helper";
+import { announcePosBootstrap, announcePosMenu, refreshPosMenu } from "../helpers/posMenuCache.helper";
 
 /** Changing an order never changes the menu, and it happens all day. */
 const ORDER_ROUTES = /^\/api\/restaurant\/order(\/|\?|$)/;
 
-/** Edits that change nothing on the POS screens: no menu.updated for them. */
+/** Edits that change nothing in the menu or the setup of the POS: no notice for them. */
 const NOT_ON_POS = new RegExp("^/api/restaurant/(" + [
     "order-delay-alerts", "restaurantadmin", "roles", "image", "wallets", "ratings", "slider", "restQR", "coupons", "policy",
     "popups", "report", "notifications", "pushed-notifications", "socialmedia", "profile", "restaurant-users", "expenses",
     "expense-categories", "points-products", "points-orders", "weight-requests", "delivery-men", "payment-transactions",
-    "videos", "app-downloads", "suppliers", "stores", "store-men", "cashier-men", "hall-tables",
+    "videos", "app-downloads", "suppliers", "stores", "store-men", "cashier-men", "hall-tables", "halls", "printers", "pos-orders",
 ].join("|") + ")(/|\\?|$)");
+
+/** What GET /pos/bootstrap shows, and the menu doesn't. */
+const BOOTSTRAP_ONLY = /^\/api\/restaurant\/(cashiers|FinancialAccount|shifts|modules|captain-orders)(\/|\?|$)/i;
+/** Both: a platform has its own prices, and a branch its own menu. */
+const BOOTSTRAP_TOO = /^\/api\/restaurant\/(group-modules|branches)(\/|\?|$)/i;
 
 export const invalidateCache = (req: Request, res: Response, next: NextFunction) => {
     // Only intercept modifying requests
@@ -26,7 +31,9 @@ export const invalidateCache = (req: Request, res: Response, next: NextFunction)
                 const restaurantId = req.user?.restaurantId || req.user?.id;
                 if (restaurantId && !ORDER_ROUTES.test(req.originalUrl)) {
                     await refreshPosMenu(restaurantId);
-                    if (!NOT_ON_POS.test(req.originalUrl)) announcePosMenu(restaurantId);
+                    const setupOnly = BOOTSTRAP_ONLY.test(req.originalUrl);
+                    if (setupOnly || BOOTSTRAP_TOO.test(req.originalUrl)) announcePosBootstrap(restaurantId);
+                    if (!setupOnly && !NOT_ON_POS.test(req.originalUrl)) announcePosMenu(restaurantId);
                 }
                 try {
                     // Invalidate home screen

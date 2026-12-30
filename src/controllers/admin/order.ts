@@ -27,6 +27,7 @@ import {
     firstOrderDiscounts,
     shippingCompanies,
     offers,
+    posOrderDetails,
 } from "../../models/schema";
 import { eq, and, or, desc, inArray, sql, gte, lte, isNull, gt, isNotNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
@@ -72,7 +73,8 @@ import {
     ORDER_TYPE_LABELS,
     ORDER_SOURCE_LABELS,
 } from "../../services/ordersReportPdfService";
-import { isPosOrder } from "../../helpers/posOrderDetails.helper";
+import { isPosOrder, notPosOrder, posDetailsJoin, posOrderColumns } from "../../helpers/posOrderDetails.helper";
+import { orderReceipt, sendReceipt } from "../../helpers/posReceipt.helper";
 import { withPosPayment } from "../../helpers/posPaymentLabel.helper";
 
 export {
@@ -121,6 +123,8 @@ export const getRestaurantOrders = async (req: Request, res: Response) => {
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
+    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
     if (zoneId && zoneId !== "null" && zoneId !== "undefined") {
@@ -414,6 +418,8 @@ export const getOrdersByStatus = async (
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
+    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
     if (zoneId && zoneId !== "null" && zoneId !== "undefined") {
@@ -1502,6 +1508,10 @@ export const generateOrderInvoicePDF = async (req: Request, res: Response) => {
         throw new BadRequest("Unauthorized: Order does not belong to your branch");
     }
 
+    // طلب POS: نفس الفاتورة التي يطبعها الكاشير
+    const [posOrder] = await db.select(posOrderColumns).from(orders).innerJoin(posOrderDetails, posDetailsJoin).where(eq(orders.id, orderId)).limit(1);
+    if (posOrder) return sendReceipt(res, await orderReceipt(posOrder, lang), "attachment");
+
     // 🟢 فك تشفير JSON للـ shippingAddress والـ branchSnapshot
     let shippingAddressData: any = orderDetail.order.shippingAddress;
     if (typeof shippingAddressData === "string") {
@@ -1783,6 +1793,8 @@ export const generateOrdersReportPDF = async (req: Request, res: Response) => {
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
+    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
     if (zoneId && zoneId !== "null" && zoneId !== "undefined") {
@@ -1973,6 +1985,8 @@ export const getallnumbersoforders = async (req: Request, res: Response) => {
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
+    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
     if (zoneId && zoneId !== "null" && zoneId !== "undefined") {
