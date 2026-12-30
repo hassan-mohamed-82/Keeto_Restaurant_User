@@ -58,6 +58,7 @@ export type ActionName =
     | "create"
     | "read"
     | "update"
+    | "status"
     | "delete"
     | "filter"
     | "advanced_filter"

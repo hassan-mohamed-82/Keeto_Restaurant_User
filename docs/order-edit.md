@@ -5,7 +5,7 @@
 | POST | `/api/restaurant/order/:orderId/edit/preview` | Validates the edit and returns the new bill. Saves nothing. |
 | PUT | `/api/restaurant/order/:orderId/edit` | Validates again and saves in one transaction. |
 
-Permission: `order` / `update`. An admin of one branch can only edit that branch's orders.
+Permission: `order` / `update` (saved on the role as `edit`). Changing the order status (`PUT /api/admin/order/:orderId`) is separate and needs `order` / `status`. An admin of one branch can only edit that branch's orders.
 The restaurant setting `canEditOrder` must be on (it is **off** by default).
 
 ## Flow

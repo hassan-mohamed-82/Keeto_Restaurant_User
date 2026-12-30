@@ -69,8 +69,8 @@ router.put("/:orderId/transfer-branch", hasPermission("order", "update"), valida
 router.post("/:orderId/edit/preview", hasPermission("order", "update", true), validate(editOrderParamsSchema, "params"), validate(editOrderSchema), catchAsync(previewOrderEdit));
 router.put("/:orderId/edit", hasPermission("order", "update", true), validate(editOrderParamsSchema, "params"), validate(editOrderSchema), catchAsync(editOrder));
 
-// ✅ تحديث حالة الأوردر - يحتاج صلاحية update + التحقق من الفرع
-router.put("/:orderId", hasPermission("order", "update", true), catchAsync(updateOrderStatus));
+// ✅ تحديث حالة الأوردر - يحتاج صلاحية status (مش update/edit) + التحقق من الفرع
+router.put("/:orderId", hasPermission("order", "status", true), catchAsync(updateOrderStatus));
 
 // ✅ تعيين مندوب توصيل لطلب - يحتاج صلاحية update
 router.put("/:orderId/assign-delivery", hasPermission("order", "update", true), catchAsync(assignDelivery));
