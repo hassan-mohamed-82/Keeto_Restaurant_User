@@ -336,7 +336,7 @@ Cashiers log in with one identifier: phone, userName or email. Login does not st
 
 #### POST `/auth/login`
 
-**Log in.** identifier is the phone, the userName or the email; each belongs to one cashier only, across all restaurants. fcmToken is optional. This answer is directly in data, not in data.data. This does not start a shift. shift is null when the cashier has none open; otherwise it is the open shift, and the app continues it.
+**Log in.** identifier is the phone, the userName or the email; each belongs to one cashier only, across all restaurants. fcmToken is optional: the Firebase token of this device, from the FIREBASE3 project. It receives the shift.ended push. One device per cashier, the last login wins. This answer is directly in data, not in data.data. This does not start a shift. shift is null when the cashier has none open; otherwise it is the open shift, and the app continues it.
 
 Request:
 
@@ -2487,7 +2487,7 @@ Each terminal joins the room of its branch after login.
 
 | **Event** | **Payload** | **When** |
 |---|---|---|
-| `shift.ended` | `{ cashierShiftId, shiftId, name, status, startedAt, expectedEndAt, endedAt, timeEnded, continued, overtimeMinutes, openSessions }` | Built. Shift time ended and the cashier is still open. Sent once, over the socket, to that cashier only. The app shows the dialog: Continue or Close shift |
+| `shift.ended` | `{ cashierShiftId, shiftId, name, status, startedAt, expectedEndAt, endedAt, timeEnded, continued, overtimeMinutes, openSessions }` | Built. Shift time ended and the cashier is still open. Sent once to that cashier only, over the socket and as a Firebase push (project FIREBASE3) for when the app is closed. The push has data.type = shift.ended and data.payload = the same object as JSON text. Ignore the push while the app is open, because the socket already showed the dialog. The app shows the dialog: Continue or Close shift |
 | `cart.updated` | `{ id, label, status, orderStatus, version }` | Built. Cart sent to the kitchen, ready, held, resumed, converted or abandoned; refreshes the held list on every terminal |
 | `order.created` | `{ id, orderNumber, dailyOrderNumber, orderType, source }` | Built for POS orders. Refreshes the order list on every terminal of the branch |
 | `order.updated` | `{ id, status, paymentStatus }` | Built for POS orders. Any status or payment change |

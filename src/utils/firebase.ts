@@ -113,6 +113,8 @@ const PROJECTS: Record<string, string> = {
 // المشروع اللي فيه تطبيقات الأدمن (Android + iOS)
 export const ADMIN_PROJECT = "primary";
 export const DELIVERY_PROJECT = "delivery";
+// تطبيق الكاشير (POS): مفاتيح FIREBASE3_*
+export const POS_PROJECT = "third";
 
 export type FirebaseProjectKey = string;
 

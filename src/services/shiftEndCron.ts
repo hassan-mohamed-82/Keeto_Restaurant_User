@@ -5,9 +5,10 @@ import { cashierShifts } from "../models/schema";
 import { listOpenSessions, presentShift } from "../helpers/posSession.helper";
 import { notifyCashier } from "./socket/socketService";
 import { SOCKET_EVENTS } from "./socket/socketEvents";
+import { pushToCashier } from "../utils/cashierPush";
 
 /**
- * Tells each cashier once, over the socket, that their shift time ended. The app shows a dialog:
+ * Tells each cashier once, over the socket and Firebase, that their shift time ended. The app shows a dialog:
  * continue on the same shift, or close it. A cashier who was offline gets the same state from
  * GET /auth/profile (shift.timeEnded).
  */
@@ -20,9 +21,14 @@ export const notifyEndedShifts = async (now: Date = new Date()) => {
                 .where(and(eq(cashierShifts.id, shift.id), due));
             if (claimed.affectedRows !== 1) continue;
 
-            notifyCashier(shift.cashierManId, SOCKET_EVENTS.SHIFT_ENDED, {
-                ...presentShift(shift, now),
-                openSessions: await listOpenSessions(db, shift.cashierManId),
+            const payload = { ...presentShift(shift, now), openSessions: await listOpenSessions(db, shift.cashierManId) };
+            notifyCashier(shift.cashierManId, SOCKET_EVENTS.SHIFT_ENDED, payload);
+            // بدون انتظار: بطء Firebase لا يؤخر باقي الكاشيرين
+            void pushToCashier(shift.cashierManId, {
+                type: SOCKET_EVENTS.SHIFT_ENDED,
+                title: "وقت الوردية خلص",
+                body: `وقت وردية ${shift.shiftName} انتهى. كمّل على نفس الوردية أو اقفلها.`,
+                data: payload,
             });
         } catch (error) {
             console.error(`[ShiftEndCron] Failed to notify shift ${shift.id}:`, error);

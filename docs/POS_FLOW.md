@@ -145,7 +145,7 @@ shift time ends → cashier gets a notice → continue  → same shift goes on a
                                         → close     → close each session → POST /shifts/close (or logout)
 ```
 
-The notice is the socket event `shift.ended`, sent once to that cashier. The app opens a dialog with two buttons. Nothing closes by itself. If the cashier was offline, `GET /auth/profile` returns `shift.timeEnded: true`, so show the same dialog.
+The notice is the socket event `shift.ended`, sent once to that cashier. The same notice goes as a Firebase push, for when the app is closed, if the app sent `fcmToken` at login. The app opens a dialog with two buttons. Nothing closes by itself. If the cashier was offline, `GET /auth/profile` returns `shift.timeEnded: true`, so show the same dialog.
 
 **Continue:** `POST /shifts/continue` keeps the same shift and sessions open. The extra time is counted as overtime.
 
