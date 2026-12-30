@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { normalizePhone } from "../../helpers/cashierIdentity.helper";
+import { POS_PERMISSION_KEYS } from "../../types/posPermissions";
+
+/** POS permissions of a cashier. A wrong name is refused, because it would do nothing. */
+const roles = z.array(z.enum(POS_PERMISSION_KEYS, { message: `Unknown permission. Use: ${POS_PERMISSION_KEYS.join(", ")}` }))
+    .transform((list) => [...new Set(list)]);
 
 const preprocessBoolean = (val: any) => {
     if (val === undefined || val === null) return undefined;
@@ -61,7 +66,7 @@ export const createCashierManSchema = z.preprocess(
         my_id: z.string().trim().max(255).optional().nullable().or(z.literal("")),
         myId: z.string().trim().max(255).optional().nullable().or(z.literal("")),
         image: z.string().optional().nullable().or(z.literal("")),
-        roles: z.preprocess(preprocessArray, z.array(z.string()).optional().default([])),
+        roles: z.preprocess(preprocessArray, roles.optional().default([])),
         report_perimission: z.preprocess(
             preprocessArray,
             z.array(z.string()).optional().default([])
@@ -85,7 +90,7 @@ export const updateCashierManSchema = z.preprocess(
         my_id: z.string().trim().max(255).optional().nullable().or(z.literal("")),
         myId: z.string().trim().max(255).optional().nullable().or(z.literal("")),
         image: z.string().optional().nullable().or(z.literal("")),
-        roles: z.preprocess(preprocessArray, z.array(z.string()).optional()),
+        roles: z.preprocess(preprocessArray, roles.optional()),
         report_perimission: z.preprocess(
             preprocessArray,
             z.array(z.string()).optional()

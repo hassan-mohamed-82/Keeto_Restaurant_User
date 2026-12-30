@@ -54,6 +54,8 @@ If you don't send a `userName`, the server generates one (example `ahmed4821`).
 
 The cashier logs in with the phone, `userName` or email, so each is **unique across all restaurants**. A repeated value returns 400 with `details.reason`: `PHONE_EXISTS`, `USER_NAME_EXISTS` or `EMAIL_EXISTS`. A `userName` must contain a letter and can't contain `@`. A phone is digits only; spaces and dashes are removed.
 
+**Permissions:** `roles` is a list of POS permissions. `GET /cashier-men/permissions` returns the allowed ones with Arabic and English names; any other name is refused with 400. `PUT` replaces the whole list and works at once.
+
 ### 1.2 Shifts: `/shifts`
 
 Full CRUD plus `PATCH /:id/toggle-status`, and `POST /:id/close` to close the whole shift for the day once every cashier has closed theirs. The older names `from` and `to` still work.
@@ -1193,7 +1195,7 @@ Response:
 
 #### Cashier Men
 
-**POST `/restaurant/cashier-men`**: Create cashier. phone, password and branch_id are required. branchId and user_name work too. roles are the POS permissions. report_perimission (spelled this way in the API) is unactive, financial or all_reports. image is base64.
+**POST `/restaurant/cashier-men`**: Create cashier. phone, password and branch_id are required. branchId and user_name work too. roles are the POS permissions. report_perimission (spelled this way in the API) is unactive, financial or all_reports. image is base64. roles takes only the keys of GET /cashier-men/permissions; an unknown one returns 400.
 
 Request:
 
@@ -1293,6 +1295,32 @@ Response:
 }
 ```
 
+**GET `/restaurant/cashier-men/permissions`**: Get POS permissions. The names allowed in roles. Show them as checkboxes and send the chosen key values in roles. The names are fixed in the server.
+
+Response:
+
+```json
+[
+  { "key": "pos.order.cancel", "name": "Cancel an order", "nameAr": "إلغاء طلب" },
+  {
+    "key": "pos.order.void",
+    "name": "Remove an item sent to the kitchen",
+    "nameAr": "حذف صنف اتبعت للمطبخ"
+  },
+  { "key": "pos.order.refund", "name": "Refund money", "nameAr": "استرجاع فلوس للعميل" },
+  {
+    "key": "pos.drawer.cash_movement",
+    "name": "Put cash in or take it out of the drawer",
+    "nameAr": "إيداع أو سحب كاش من الدرج"
+  },
+  {
+    "key": "pos.reports.view",
+    "name": "See the day report of the branch",
+    "nameAr": "عرض تقرير اليوم للفرع"
+  }
+]
+```
+
 **GET `/restaurant/cashier-men/:id`**: Get cashier by id.
 
 Response:
@@ -1323,7 +1351,7 @@ Response:
 }
 ```
 
-**PUT `/restaurant/cashier-men/:id`**: Update cashier. Same answer as "Create cashier".
+**PUT `/restaurant/cashier-men/:id`**: Update cashier. Same answer as "Create cashier". roles takes only the keys of GET /cashier-men/permissions; an unknown one returns 400. The list sent replaces the old one, [] removes all, and leaving it out changes nothing. It works at once, without a new login.
 
 Request:
 

@@ -10,6 +10,7 @@ import {
     createCashierMan,
     getAllCashierMen,
     getBranchesAndPermissionsForCashier,
+    getCashierPermissions,
     getCashierManById,
     updateCashierMan,
     deleteCashierMan,
@@ -25,6 +26,9 @@ router.post("/list", validate(cashierManQuerySchema, "body"), catchAsync(getAllC
 // Branches & report permissions endpoint for Cashier
 router.get("/branches", catchAsync(getBranchesAndPermissionsForCashier));
 router.post("/branches", catchAsync(getBranchesAndPermissionsForCashier));
+
+// The POS permissions a cashier can have (roles)
+router.get("/permissions", catchAsync(getCashierPermissions));
 
 router.get("/:id", catchAsync(getCashierManById));
 router.put("/:id", validate(updateCashierManSchema), catchAsync(updateCashierMan));

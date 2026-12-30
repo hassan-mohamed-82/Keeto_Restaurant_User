@@ -933,6 +933,26 @@
           "response": []
         },
         {
+          "name": "Get POS permissions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/cashier-men/permissions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "cashier-men",
+                "permissions"
+              ]
+            },
+            "description": "The names allowed in roles, with Arabic and English labels."
+          },
+          "response": []
+        },
+        {
           "name": "Get cashier by id",
           "request": {
             "method": "GET",

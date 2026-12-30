@@ -11,6 +11,7 @@ import bcrypt from "bcrypt";
 import { saveBase64Image, handleImageUpdate, deleteImage } from "../../utils/handleImages";
 import { extractLang, getLocalizedName, parseJsonArray } from "../../helpers/localization.helper";
 import { ALLOWED_REPORT_PERMISSIONS } from "../../validation/pos/cashierMan";
+import { POS_PERMISSIONS } from "../../types/posPermissions";
 
 // ==========================================
 // Helpers
@@ -629,3 +630,7 @@ export const toggleCashierManStatus = async (req: Request, res: Response) => {
         data: { id, status: newStatus },
     });
 };
+
+// GET /cashier-men/permissions — القيم المسموحة في roles
+export const getCashierPermissions = async (_req: Request, res: Response) =>
+    SuccessResponse(res, { message: "Cashier permissions fetched successfully", data: POS_PERMISSIONS });

@@ -6,6 +6,7 @@ import { ForbiddenError, UnauthorizedError } from "../Errors";
 import { parseJsonArray } from "../helpers/localization.helper";
 import { catchAsync } from "../utils/catchAsync";
 import { authenticated } from "./authenticated";
+import type { PosPermission } from "../types/posPermissions";
 
 export type CashierMan = typeof cashierMen.$inferSelect;
 
@@ -30,13 +31,13 @@ const loadCashier = catchAsync(async (req: Request, res: Response, next: NextFun
 
 export const cashierOnly: RequestHandler[] = [authenticated, loadCashier];
 
-export const assertCashierPermission = (cashier: CashierMan, permission: string) => {
+export const assertCashierPermission = (cashier: CashierMan, permission: PosPermission) => {
     if (!parseJsonArray(cashier.roles).includes(permission)) {
         throw new ForbiddenError("You don't have permission for this", { reason: "PERMISSION_DENIED", permission });
     }
 };
 
-export const cashierPermission = (permission: string): RequestHandler => (_req, res, next) => {
+export const cashierPermission = (permission: PosPermission): RequestHandler => (_req, res, next) => {
     assertCashierPermission(getCashier(res), permission);
     next();
 };
