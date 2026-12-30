@@ -1,8 +1,8 @@
 import { Request, Response } from "express";
-import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, max } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
-import { cashiers, FinancialAccounts, financialTransactions, hallTables, orders, posOrderDetails, posSessions, type CashierShift } from "../../models/schema";
+import { cashiers, FinancialAccounts, hallTables, orders, posOrderDetails, posSessions, type CashierShift } from "../../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { DbTx, lockAccounts, postLedgerEntry } from "../../helpers/financialLedger.helper";
@@ -10,7 +10,7 @@ import { cashDifference, fromCents, toCents, toPositiveCents } from "../../helpe
 import {
     findOpenSessionOfPos, findOpenShift, listOpenSessions, lockOpenShift, runOpeningTx, runPosTx, presentSession, sessionNumber,
 } from "../../helpers/posSession.helper";
-import { buildPosReport, buildSessionSlip } from "../../helpers/posReport.helper";
+import { buildPosReport, buildSessionSlip, loadDrawerMoves } from "../../helpers/posReport.helper";
 import { ON_TABLE } from "../../helpers/posDineIn.helper";
 import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
@@ -166,31 +166,12 @@ const sessionReport = async (cashierManId: string, id: string) => {
     if (!found) throw new NotFound("Session not found");
     const { session } = found;
 
-    const rows = await db.select({
-        type: financialTransactions.type, reference: financialTransactions.referenceType,
-        total: sql<string>`SUM(IF(${financialTransactions.direction} = 'in', ${financialTransactions.amount}, -${financialTransactions.amount}))`,
-    }).from(financialTransactions).where(and(
-        eq(financialTransactions.sessionId, session.id),
-        eq(financialTransactions.financialAccountId, session.financialAccountId),
-    )).groupBy(financialTransactions.type, financialTransactions.referenceType);
-
-    const movements = rows.filter((r) => r.reference !== "session_close")
-        .map((r) => ({ type: r.type, cents: toCents(r.total, "total") }));
-    const sum = (...types: string[]) => movements.reduce((t, m) => (types.includes(m.type) ? t + m.cents : t), 0);
-    const known = ["sale", "delivery_cash", "refund", "cash_in", "cash_out"];
-    const other = movements.reduce((t, m) => (known.includes(m.type) ? t : t + m.cents), 0);
-
+    const moves = await loadDrawerMoves([session.id]);
     const cash = {
         cashAccountId: session.financialAccountId,
         opening: session.openingCash,
         ...cashDifference("openingDifference", session.openingDifference),
-        cashSales: fromCents(sum("sale")),
-        deliveryCashCollected: fromCents(sum("delivery_cash")),
-        cashIn: fromCents(sum("cash_in")),
-        cashOut: fromCents(Math.abs(sum("cash_out"))),
-        refunds: fromCents(Math.abs(sum("refund"))),
-        // حركات الأدمن على الدرج أثناء الجلسة: مصروفات وتحويلات وتسويات
-        other: fromCents(other),
+        ...moves(session.id),
         expected: session.status === "open" ? found.balance ?? "0.00" : session.expectedCash,
     };
     const [{ sessions: [row], totals }, openOrders] = await Promise.all([

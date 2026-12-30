@@ -32,7 +32,7 @@ const findOrder = async (req: Request) => {
     return order;
 };
 
-// GET /pos-orders?status&orderType&paymentStatus&branchId&cashPointId&cashierManId&sessionId&tableId&search&from&to&page&limit
+// GET /pos/orders?status&orderType&paymentStatus&branchId&cashPointId&cashierManId&sessionId&tableId&search&from&to&page&limit
 export const getPosOrders = async (req: Request, res: Response) => {
     const { rows, pagination } = await listOrders(filtersOf(req), scopeOf(req));
     const labels = new Map((await withPosPayment(rows.map((r) => ({ id: r.order.id, paymentMethodName: null, paymentMethodNameAr: null }))))
@@ -49,7 +49,7 @@ export const getPosOrders = async (req: Request, res: Response) => {
     });
 };
 
-// GET /pos-orders/numbers — نفس فلاتر القائمة
+// GET /pos/orders/numbers — نفس فلاتر القائمة
 export const getPosOrderNumbers = async (req: Request, res: Response) => {
     const rows = await db.select({ status: posOrderDetails.posStatus, orderType: orders.orderType, n: count(), total: sum(orders.totalAmount) })
         .from(orders).innerJoin(posOrderDetails, posDetailsJoin).leftJoin(posSessions, eq(posSessions.id, posOrderDetails.posSessionId))
@@ -65,7 +65,7 @@ export const getPosOrderNumbers = async (req: Request, res: Response) => {
     });
 };
 
-// GET /pos-orders/:id
+// GET /pos/orders/:id
 export const getPosOrder = async (req: Request, res: Response) => {
     const order = await findOrder(req);
     const [view, [names]] = await Promise.all([
@@ -83,7 +83,7 @@ export const getPosOrder = async (req: Request, res: Response) => {
     return SuccessResponse(res, { message: "POS order fetched successfully", data: { ...view, ...names } });
 };
 
-// GET /pos-orders/:id/invoice?lang=ar|en&checkId=
+// GET /pos/orders/:id/invoice?lang=ar|en&checkId=
 export const getPosOrderInvoice = async (req: Request, res: Response) => {
     const { lang, checkId } = req.query as Record<string, string | undefined>;
     sendReceipt(res, await orderReceipt(await findOrder(req), lang, checkId), "attachment");

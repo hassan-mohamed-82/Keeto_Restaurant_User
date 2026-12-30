@@ -10,7 +10,7 @@ const NOT_ON_POS = new RegExp("^/api/restaurant/(" + [
     "order-delay-alerts", "restaurantadmin", "roles", "image", "wallets", "ratings", "slider", "restQR", "coupons", "policy",
     "popups", "report", "notifications", "pushed-notifications", "socialmedia", "profile", "restaurant-users", "expenses",
     "expense-categories", "points-products", "points-orders", "weight-requests", "delivery-men", "payment-transactions",
-    "videos", "app-downloads", "suppliers", "stores", "store-men", "cashier-men", "hall-tables", "halls", "printers", "pos-orders",
+    "videos", "app-downloads", "suppliers", "stores", "store-men", "cashier-men", "hall-tables", "halls", "printers", "pos",
 ].join("|") + ")(/|\\?|$)");
 
 /** What GET /pos/bootstrap shows, and the menu doesn't. */

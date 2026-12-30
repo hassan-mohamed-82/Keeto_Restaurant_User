@@ -244,7 +244,7 @@ export const refundOrder = async (req: Request, res: Response) => {
         });
         await tx.insert(orderRefunds).values({
             ...refund, orderId: order.id, financialAccountId: account.id, sessionId: session.id, reason, idempotencyKey: key, requestHash: hash,
-            items: [...quantities].map(([orderItemId, quantity]) => ({ orderItemId, quantity })), createdBy: cashier.id,
+            items: [...quantities].map(([orderItemId, quantity]) => ({ orderItemId, quantity })), createdBy: cashier.id, createdAt: new Date(),
         });
         for (const [id, quantity] of quantities) {
             await tx.update(orderItems).set({ refundedQuantity: sql`${orderItems.refundedQuantity} + ${quantity}` }).where(eq(orderItems.id, id));

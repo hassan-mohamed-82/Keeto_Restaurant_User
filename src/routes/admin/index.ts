@@ -11,7 +11,7 @@ import branchesRouter from "./branches";
 import branchemenuRouter from "./branchemenu";
 import foodLocksRouter from "./foodLocks";
 import OrderRouter from "./order"
-import PosOrderRouter from "./posOrder";
+import PosRouter from "./pos";
 import WeightRequestsRouter from "./weightRequests";
 import IngredientsRouter from "./ingredients"
 import IngredientCategoryRouter from "./IngredientCategory";
@@ -76,7 +76,7 @@ router.use("/restaurantadmin", AdmiRouter);
 router.use("/roles", RolesRouter);
 router.use("/subcategories", SubcategoryRouter);
 router.use("/order", OrderRouter);
-router.use("/pos-orders", PosOrderRouter);
+router.use("/pos", PosRouter);
 router.use("/addons", AddonRouter);
 router.use("/branchemenu", branchemenuRouter);
 router.use("/food-locks", foodLocksRouter);

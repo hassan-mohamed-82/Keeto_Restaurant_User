@@ -3819,13 +3819,14 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/restaurant/pos-orders",
+              "raw": "{{baseUrl}}/restaurant/pos/orders",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "restaurant",
-                "pos-orders"
+                "pos",
+                "orders"
               ],
               "query": [
                 {
@@ -3896,13 +3897,14 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/restaurant/pos-orders/numbers",
+              "raw": "{{baseUrl}}/restaurant/pos/orders/numbers",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "restaurant",
-                "pos-orders",
+                "pos",
+                "orders",
                 "numbers"
               ],
               "query": [
@@ -3933,13 +3935,14 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/restaurant/pos-orders/{{posOrderId}}",
+              "raw": "{{baseUrl}}/restaurant/pos/orders/{{posOrderId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "restaurant",
-                "pos-orders",
+                "pos",
+                "orders",
                 "{{posOrderId}}"
               ]
             }
@@ -3952,13 +3955,14 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/restaurant/pos-orders/{{posOrderId}}/invoice?lang=ar",
+              "raw": "{{baseUrl}}/restaurant/pos/orders/{{posOrderId}}/invoice?lang=ar",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "restaurant",
-                "pos-orders",
+                "pos",
+                "orders",
                 "{{posOrderId}}",
                 "invoice"
               ],
@@ -3972,6 +3976,271 @@
               ]
             },
             "description": "The same receipt that the cashier prints."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "21. POS Reports",
+      "item": [
+        {
+          "name": "Daily report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/pos/reports/daily?orderType=takeaway&groupModuleId={{groupModuleId}}&financialAccountId={{cashAccountId}}&branchId={{branchId}}&cashPointId={{cashPointId}}&cashierManId={{cashierManId}}&shiftId={{shiftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "pos",
+                "reports",
+                "daily"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-01",
+                  "description": "A day, or a day with time: 2026-12-01T14:00. Default: today",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31",
+                  "disabled": true
+                },
+                {
+                  "key": "orderType",
+                  "value": "takeaway",
+                  "description": "takeaway | delivery | dine_in",
+                  "disabled": false
+                },
+                {
+                  "key": "groupModuleId",
+                  "value": "{{groupModuleId}}",
+                  "description": "Platform",
+                  "disabled": false
+                },
+                {
+                  "key": "financialAccountId",
+                  "value": "{{cashAccountId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "branchId",
+                  "value": "{{branchId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "cashPointId",
+                  "value": "{{cashPointId}}",
+                  "description": "POS id",
+                  "disabled": false
+                },
+                {
+                  "key": "cashierManId",
+                  "value": "{{cashierManId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "shiftId",
+                  "value": "{{shiftId}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "The total of the period, and each day."
+          },
+          "response": []
+        },
+        {
+          "name": "Shifts report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/pos/reports/shifts?orderType=takeaway&groupModuleId={{groupModuleId}}&financialAccountId={{cashAccountId}}&branchId={{branchId}}&cashPointId={{cashPointId}}&cashierManId={{cashierManId}}&shiftId={{shiftId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "pos",
+                "reports",
+                "shifts"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": true
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01",
+                  "description": "A day, or a day with time: 2026-12-01T14:00. Default: today",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31",
+                  "disabled": true
+                },
+                {
+                  "key": "orderType",
+                  "value": "takeaway",
+                  "description": "takeaway | delivery | dine_in",
+                  "disabled": false
+                },
+                {
+                  "key": "groupModuleId",
+                  "value": "{{groupModuleId}}",
+                  "description": "Platform",
+                  "disabled": false
+                },
+                {
+                  "key": "financialAccountId",
+                  "value": "{{cashAccountId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "branchId",
+                  "value": "{{branchId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "cashPointId",
+                  "value": "{{cashPointId}}",
+                  "description": "POS id",
+                  "disabled": false
+                },
+                {
+                  "key": "cashierManId",
+                  "value": "{{cashierManId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "shiftId",
+                  "value": "{{shiftId}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Each shift with its sales, financial accounts, cashiers, drawers and cash difference."
+          },
+          "response": []
+        },
+        {
+          "name": "Products report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/restaurant/pos/reports/products?orderType=takeaway&groupModuleId={{groupModuleId}}&financialAccountId={{cashAccountId}}&branchId={{branchId}}&cashPointId={{cashPointId}}&cashierManId={{cashierManId}}&shiftId={{shiftId}}&sortBy=quantity&search=shawarma",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant",
+                "pos",
+                "reports",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": true
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-01",
+                  "description": "A day, or a day with time: 2026-12-01T14:00. Default: today",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31",
+                  "disabled": true
+                },
+                {
+                  "key": "orderType",
+                  "value": "takeaway",
+                  "description": "takeaway | delivery | dine_in",
+                  "disabled": false
+                },
+                {
+                  "key": "groupModuleId",
+                  "value": "{{groupModuleId}}",
+                  "description": "Platform",
+                  "disabled": false
+                },
+                {
+                  "key": "financialAccountId",
+                  "value": "{{cashAccountId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "branchId",
+                  "value": "{{branchId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "cashPointId",
+                  "value": "{{cashPointId}}",
+                  "description": "POS id",
+                  "disabled": false
+                },
+                {
+                  "key": "cashierManId",
+                  "value": "{{cashierManId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "shiftId",
+                  "value": "{{shiftId}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "sortBy",
+                  "value": "quantity",
+                  "description": "quantity | sales",
+                  "disabled": false
+                },
+                {
+                  "key": "search",
+                  "value": "shawarma",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Quantity and sales of each product."
           },
           "response": []
         }

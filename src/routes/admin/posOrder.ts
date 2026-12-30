@@ -5,7 +5,7 @@ import { validate } from "../../middlewares/validation";
 import { posOrdersQuerySchema } from "../../validation/admin/posOrder";
 import { getPosOrder, getPosOrderInvoice, getPosOrderNumbers, getPosOrders } from "../../controllers/admin/posOrder";
 
-/** طلبات الـ POS للأدمن، عرض فقط. طلبات الأونلاين في /order، ونفس صلاحية order */
+/** /pos/orders: طلبات الـ POS للأدمن، عرض فقط. طلبات الأونلاين في /order، ونفس صلاحية order */
 const router = Router();
 
 router.get("/", hasPermission("order", "read", true), validate(posOrdersQuerySchema, "query"), catchAsync(getPosOrders));

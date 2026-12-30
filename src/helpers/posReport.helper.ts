@@ -1,10 +1,10 @@
-import { and, asc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { db } from "../models/connection";
 import {
-    branches, cashierMen, cashiers, cashierShifts, FinancialAccounts, groupModules, orderEvents, orderPayments, orderRefunds, orders, posOrderDetails, posSessions,
+    branches, cashierMen, cashiers, cashierShifts, FinancialAccounts, financialTransactions, groupModules, orderEvents, orderPayments, orderRefunds, orders, posOrderDetails, posSessions,
     restaurantSettings,
 } from "../models/schema";
 import { BadRequest } from "../Errors";
@@ -44,7 +44,7 @@ export const businessDays = (resetTime: string | null, from: string, to: string)
 };
 
 /** Not a sale: tables still eating, cancelled orders, and orders merged into another one. */
-const NOT_SOLD = ["open", "billing", "cancelled", "merged"];
+export const NOT_SOLD: ("open" | "billing" | "cancelled" | "merged")[] = ["open", "billing", "cancelled", "merged"];
 
 type Sums = { orders: number; gross: number; refunded: number };
 const add = <K>(map: Map<K, Sums>, key: K, part: Partial<Sums>) => {
@@ -128,7 +128,7 @@ export const buildPosReport = async (where: SQL | undefined) => {
     };
     for (const r of orderRows) {
         const cents = toCents(r.total), rows = Number(r.n);
-        if (NOT_SOLD.includes(r.status!)) {
+        if ((NOT_SOLD as string[]).includes(r.status!)) {
             const bucket = r.status === "cancelled" ? cancelled : r.status === "merged" ? null : open;
             if (bucket) { bucket.count += rows; bucket.cents += cents; }
             continue;
@@ -190,6 +190,31 @@ export const buildPosReport = async (where: SQL | undefined) => {
             openTables: { count: open.count, amount: fromCents(open.cents) },
             uncollectedDelivery: { orders: withDrivers.count, amount: fromCents(withDrivers.cents) },
         },
+    };
+};
+
+/** What went in and out of each drawer during its session: opening cash + these = expected cash. */
+export const loadDrawerMoves = async (sessionIds: string[]) => {
+    const rows = sessionIds.length ? await db.select({
+        sessionId: posSessions.id, type: financialTransactions.type,
+        total: sql<string>`SUM(IF(${financialTransactions.direction} = 'in', ${financialTransactions.amount}, -${financialTransactions.amount}))`,
+    }).from(financialTransactions).innerJoin(posSessions, and(
+        eq(posSessions.id, financialTransactions.sessionId), eq(posSessions.financialAccountId, financialTransactions.financialAccountId),
+    )).where(and(inArray(posSessions.id, sessionIds), sql`COALESCE(${financialTransactions.referenceType}, '') <> 'session_close'`))
+        .groupBy(posSessions.id, financialTransactions.type) : [];
+    const known = ["sale", "delivery_cash", "refund", "cash_in", "cash_out"];
+    return (sessionId: string) => {
+        const moves = rows.filter((r) => r.sessionId === sessionId).map((r) => ({ type: r.type as string, cents: toCents(r.total, "total") }));
+        const sum = (type: string) => moves.reduce((t, m) => (m.type === type ? t + m.cents : t), 0);
+        return {
+            cashSales: fromCents(sum("sale")),
+            deliveryCashCollected: fromCents(sum("delivery_cash")),
+            cashIn: fromCents(sum("cash_in")),
+            cashOut: fromCents(Math.abs(sum("cash_out"))),
+            refunds: fromCents(Math.abs(sum("refund"))),
+            // حركات الأدمن على الدرج أثناء الجلسة: مصروفات وتحويلات وتسويات
+            other: fromCents(moves.reduce((t, m) => (known.includes(m.type) ? t : t + m.cents), 0)),
+        };
     };
 };
 

@@ -120,7 +120,7 @@ export const savePayments = async (tx: DbTx, params: {
             id: uuidv4(), orderId, financialAccountId: p.accountId, sessionId: session.id, amount: fromCents(p.cents),
             tendered: p.tendered === null ? null : fromCents(p.tendered),
             changeAmount: fromCents(p.tendered === null ? 0 : p.tendered - p.cents), reference: p.reference, createdBy: params.cashierManId,
-            checkId: params.checkId ?? null, idempotencyKey: i === 0 ? params.key ?? null : null, requestHash: params.hash ?? null,
+            createdAt: new Date(), checkId: params.checkId ?? null, idempotencyKey: i === 0 ? params.key ?? null : null, requestHash: params.hash ?? null,
         });
         await postLedgerEntry(tx, {
             restaurantId: session.restaurantId, accountId: p.accountId, cashierId: session.cashierId, sessionId: session.id,
@@ -182,7 +182,7 @@ const lineName = (item: { name: string; nameAr: string; nameFr: string }, lang: 
 
 export const loadOrderParts = async (conn: Db, orderIds: string[]) => {
     const [items, payments, refunds] = await Promise.all([
-        conn.select({ item: orderItems, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr }).from(orderItems)
+        conn.select({ item: orderItems, name: food.name, nameAr: food.nameAr, nameFr: food.nameFr, image: food.image }).from(orderItems)
             .innerJoin(food, eq(food.id, orderItems.foodId)).where(inArray(orderItems.orderId, orderIds))
             // جولات المطبخ بالترتيب، وما لم يُرسل بعد في الآخر
             .orderBy(sql`${orderItems.round} IS NULL`, asc(orderItems.round), asc(orderItems.id)),
@@ -313,7 +313,7 @@ export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) =>
         items: parts.items.map(({ item, ...n }) => ({
             id: item.id,
             foodId: item.foodId,
-            name: lineName(n, lang),
+            name: lineName(n, lang), image: n.image || null,
             quantity: item.quantity,
             weight: item.orderedWeight,
             weightUnit: item.weightUnit,

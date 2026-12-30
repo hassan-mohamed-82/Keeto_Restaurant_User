@@ -1,6 +1,6 @@
 # KEETO POS: SIMPLE FLOW
 
-Which API to call, in which order, and what each one does. Requests and responses are in [POS_API_CONTRACT.md](POS_API_CONTRACT.md).
+Which API to call, in which order, and what each one does. Requests and responses are in two files: [POS_API_CONTRACT.md](POS_API_CONTRACT.md) for the cashier's app, and [POS_ADMIN_API_CONTRACT.md](POS_ADMIN_API_CONTRACT.md) for the restaurant admin.
 
 - POS calls start with `/api/pos`.
 - Admin calls start with `/api/restaurant`.
@@ -160,6 +160,8 @@ The notice is the socket event `shift.ended`, sent once to that cashier. The app
 | 5 | `GET /reports/day` | The whole day for all cashiers of the branch. Needs `pos.reports.view` |
 
 Steps 1 to 3 and 5 also return a slip to print in `printJobs`.
+
+**The admin** sees the same business in `/api/restaurant/pos/reports`: `/daily` (sales and money for each day), `/shifts` (each shift with its accounts, cashiers and drawers) and `/products` (what was sold). All take a day or a time range, the order type, the platform and the financial account.
 
 **Closing a session and closing the shift are different.** Closing a session counts one drawer. Closing the shift adds up all its sessions. It is refused while a session is still open.
 

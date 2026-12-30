@@ -170,7 +170,7 @@ const saveCollection = async (tx: DbTx, p: {
     const { session, order, cents, note, now } = p;
     await tx.insert(orderPayments).values({
         id: uuidv4(), orderId: order.id, financialAccountId: session.financialAccountId, sessionId: session.id, amount: fromCents(cents),
-        note, idempotencyKey: p.key, requestHash: p.hash, createdBy: p.cashierManId,
+        note, idempotencyKey: p.key, requestHash: p.hash, createdBy: p.cashierManId, createdAt: new Date(),
     });
     await postLedgerEntry(tx, {
         restaurantId: order.restaurantId, accountId: session.financialAccountId, cashierId: session.cashierId, sessionId: session.id, cents,

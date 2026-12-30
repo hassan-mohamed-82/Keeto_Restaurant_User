@@ -123,7 +123,7 @@ export const getRestaurantOrders = async (req: Request, res: Response) => {
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
-    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    // طلبات الـ POS لها /pos/orders. source=pos ما زال يعرضها هنا لمن يستخدمه
     if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
@@ -418,7 +418,7 @@ export const getOrdersByStatus = async (
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
-    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    // طلبات الـ POS لها /pos/orders. source=pos ما زال يعرضها هنا لمن يستخدمه
     if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
@@ -1793,7 +1793,7 @@ export const generateOrdersReportPDF = async (req: Request, res: Response) => {
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
-    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    // طلبات الـ POS لها /pos/orders. source=pos ما زال يعرضها هنا لمن يستخدمه
     if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
@@ -1985,7 +1985,7 @@ export const getallnumbersoforders = async (req: Request, res: Response) => {
     if (source && source !== "null" && source !== "undefined") {
         conditions.push(eq(orders.orderSource, source as any));
     }
-    // طلبات الـ POS لها /pos-orders. source=pos ما زال يعرضها هنا لمن يستخدمه
+    // طلبات الـ POS لها /pos/orders. source=pos ما زال يعرضها هنا لمن يستخدمه
     if (source !== "pos") conditions.push(notPosOrder);
 
     const zoneId = (req.query?.zoneId as string)?.trim();
