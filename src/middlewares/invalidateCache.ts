@@ -10,11 +10,11 @@ const NOT_ON_POS = new RegExp("^/api/restaurant/(" + [
     "order-delay-alerts", "restaurantadmin", "roles", "image", "wallets", "ratings", "slider", "restQR", "coupons", "policy",
     "popups", "report", "notifications", "pushed-notifications", "socialmedia", "profile", "restaurant-users", "expenses",
     "expense-categories", "points-products", "points-orders", "weight-requests", "delivery-men", "payment-transactions",
-    "videos", "app-downloads", "suppliers", "stores", "store-men", "cashier-men", "hall-tables", "halls", "printers", "pos",
+    "videos", "app-downloads", "suppliers", "stores", "store-men", "cashier-men", "hall-tables", "halls", "pos",
 ].join("|") + ")(/|\\?|$)");
 
 /** What GET /pos/bootstrap shows, and the menu doesn't. */
-const BOOTSTRAP_ONLY = /^\/api\/restaurant\/(cashiers|FinancialAccount|shifts|modules|captain-orders)(\/|\?|$)/i;
+const BOOTSTRAP_ONLY = /^\/api\/restaurant\/(cashiers|FinancialAccount|shifts|modules|captain-orders|printers)(\/|\?|$)/i;
 /** Both: a platform has its own prices, and a branch its own menu. */
 const BOOTSTRAP_TOO = /^\/api\/restaurant\/(group-modules|branches)(\/|\?|$)/i;
 

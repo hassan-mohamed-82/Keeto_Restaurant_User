@@ -2365,7 +2365,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Kitchen printer\",\n  \"type\": \"network\",\n  \"ip\": \"192.168.1.50\",\n  \"port\": 9100,\n  \"branchId\": \"{{branchId}}\"\n}",
+              "raw": "{\n  \"name\": \"Kitchen printer\",\n  \"type\": \"network\",\n  \"role\": \"kitchen\",\n  \"ip\": \"192.168.1.50\",\n  \"port\": 9100,\n  \"branchId\": \"{{branchId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2382,7 +2382,7 @@
                 "printers"
               ]
             },
-            "description": "type: usb | network."
+            "description": "type: usb | network. role: kitchen (kitchen papers) | receipt (receipts, checks and reports) | all (default)."
           },
           "response": []
         },

@@ -79,7 +79,7 @@ create cart → (print check) → checkout + pay → kitchen → ready → compl
 
 **Changing a cart that is in the kitchen?** New items can be added and sent as another round. A sent item can only be removed or reduced, with `voidReason` and the permission `pos.order.void`. Cancelling the whole cart needs a reason and `pos.order.cancel`.
 
-**The printed paper?** Every item in `printJobs` has a `pdfUrl`: the receipt, the check and the kitchen ticket as a PDF for an 80 mm printer, in the design of the admin receipt. Kitchen tickets have no prices. It is Arabic unless `lang=en` is added. Call it with the cashier token.
+**The printed paper?** Every item in `printJobs` has a `pdfUrl`: the receipt, the check and the kitchen ticket as a PDF for an 80 mm printer, in the design of the admin receipt. Kitchen tickets have no prices. It is Arabic unless `lang=en` is added. Call it with the cashier token. The app sends it to the printer itself, using the `printers` list from `/bootstrap`. `printerId` is already the right one when the admin gave each printer a `role`: `kitchen` or `receipt`.
 
 ## 5. Takeaway from a platform (Talabat)
 

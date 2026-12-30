@@ -1,8 +1,8 @@
 import { Request, Response } from "express";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "../../models/connection";
 import {
-    branches, BRANCH_MODULES, captainOrders, cashierFinancialAccounts, cashiers, FinancialAccounts, groupModules, posSessions, shifts,
+    branches, BRANCH_MODULES, captainOrders, cashierFinancialAccounts, cashiers, FinancialAccounts, groupModules, posSessions, printers, shifts,
 } from "../../models/schema";
 import { NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
@@ -17,7 +17,7 @@ export const getBootstrap = async (_req: Request, res: Response) => {
     const { restaurantId, branchId } = getCashier(res);
     const now = new Date();
 
-    const [[branch], posRows, platforms, shiftRows, captains] = await Promise.all([
+    const [[branch], posRows, platforms, shiftRows, captains, printerRows] = await Promise.all([
         db.select({ id: branches.id, name: branches.name, nameAr: branches.nameAr, nameFr: branches.nameFr, modules: branches.modules })
             .from(branches).where(eq(branches.id, branchId)).limit(1),
         db.select({ pos: cashiers, sessionId: posSessions.id }).from(cashiers)
@@ -30,6 +30,10 @@ export const getBootstrap = async (_req: Request, res: Response) => {
         db.select().from(shifts).where(and(eq(shifts.branchId, branchId), eq(shifts.status, "active"))).orderBy(asc(shifts.from)),
         db.select({ id: captainOrders.id, name: captainOrders.name, hallIds: captainOrders.hallIds }).from(captainOrders)
             .where(and(eq(captainOrders.branchId, branchId), eq(captainOrders.status, true))).orderBy(asc(captainOrders.name)),
+        // طابعة بدون فرع = لكل فروع المطعم
+        db.select({ id: printers.id, name: printers.name, type: printers.type, role: printers.role, ip: printers.ip, port: printers.port }).from(printers)
+            .where(and(eq(printers.restaurantId, restaurantId), or(eq(printers.branchId, branchId), isNull(printers.branchId))))
+            .orderBy(asc(printers.name)),
     ]);
     if (!branch) throw new NotFound("Branch not found");
 
@@ -75,6 +79,8 @@ export const getBootstrap = async (_req: Request, res: Response) => {
             })),
             // hallIds فارغة = كل الصالات
             captains: active.includes("dine_in") ? captains.map((c) => ({ ...c, hallIds: parseJsonArray(c.hallIds) })) : [],
+            // التطبيق يتصل بها بنفسه؛ السيرفر لا يصل إلى شبكة المطعم
+            printers: printerRows,
             shifts: shiftRows.map((s) => ({
                 id: s.id, name: s.name, nameAr: s.nameAr, nameFr: s.nameFr,
                 // canStart: يقدر يختارها الآن (ممكن أكثر من واحدة لو ورديتين متقاربتين)

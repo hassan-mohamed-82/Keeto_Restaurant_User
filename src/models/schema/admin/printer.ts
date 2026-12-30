@@ -21,6 +21,8 @@ export const printers = mysqlTable("printers", {
     ip: varchar("ip", { length: 100 }),
     port: int("port"),
     type: mysqlEnum("type", ["usb", "network"]).notNull().default("network"),
+    /** What it prints: receipt = receipts, checks and reports */
+    role: mysqlEnum("role", ["all", "receipt", "kitchen"]).notNull().default("all"),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
 });

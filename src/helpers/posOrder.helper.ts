@@ -389,14 +389,24 @@ const deliveryLines = (view: PresentedOrder): PrintLine[] => {
     ];
 };
 
-/** A printer has no role yet, so the server names it only when the branch has one. null = the app chooses. */
+type PrinterRole = "receipt" | "kitchen";
+/** The branch's printer for this paper: one with exactly this role, else one that prints all. null = none or several, so the app chooses. */
+const pickPrinter = (list: { id: string; role: string }[], role: PrinterRole) => {
+    const own = list.filter((p) => p.role === role);
+    const fit = own.length ? own : list.filter((p) => p.role === "all");
+    return fit.length === 1 ? fit[0].id : null;
+};
+
 export const printHeader = async (conn: Db, restaurantId: string, branchId: string) => {
     const [[r], [b], list] = await Promise.all([
         conn.select({ name: restaurants.name }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1),
         conn.select({ name: branches.name }).from(branches).where(eq(branches.id, branchId)).limit(1),
-        conn.select({ id: printers.id }).from(printers).where(and(eq(printers.restaurantId, restaurantId), eq(printers.branchId, branchId))).limit(2),
+        conn.select({ id: printers.id, role: printers.role }).from(printers).where(and(eq(printers.restaurantId, restaurantId), eq(printers.branchId, branchId))),
     ]);
-    return { title: [{ text: r?.name ?? "", bold: true, size: 2 }, { text: b?.name ?? "" }] as PrintLine[], printerId: list.length === 1 ? list[0].id : null };
+    return {
+        title: [{ text: r?.name ?? "", bold: true, size: 2 }, { text: b?.name ?? "" }] as PrintLine[],
+        printerFor: (role: PrinterRole) => pickPrinter(list, role),
+    };
 };
 
 type KitchenPaper = { round: number } | { reason: string; voids: { id: string; quantity: number }[] };
@@ -412,9 +422,9 @@ const kitchenPdf = (path: string, what: KitchenPaper | { all: "kitchen" | "void"
 const orderPdf = (orderId: string, checkId?: string) => `/api/pos/orders/${orderId}/receipt${checkId ? `?checkId=${checkId}` : ""}`;
 
 export const buildCheckJob = async (conn: Db, cart: { id: string; restaurantId: string; branchId: string; label: string | null }, items: PrintItem[], totals: Totals) => {
-    const { title, printerId } = await printHeader(conn, cart.restaurantId, cart.branchId);
+    const { title, printerFor } = await printHeader(conn, cart.restaurantId, cart.branchId);
     return {
-        printerId, type: "check" as const, copies: 1, pdfUrl: `/api/pos/carts/${cart.id}/receipt`,
+        printerId: printerFor("receipt"), type: "check" as const, copies: 1, pdfUrl: `/api/pos/carts/${cart.id}/receipt`,
         lines: [
             ...title, { text: `CHECK${cart.label ? ` ${cart.label}` : ""} - NOT PAID`, bold: true },
             ...items.flatMap((i) => itemLines(i, true)), ...totalLines(totals),
@@ -427,11 +437,11 @@ export const buildCartKitchenJob = async (
     conn: Db, cart: { id: string; restaurantId: string; branchId: string; orderType: string; dailyOrderNumber: number | null; label: string | null; holdLabel: string | null },
     items: PrintItem[], what: KitchenPaper,
 ) => {
-    const { printerId } = await printHeader(conn, cart.restaurantId, cart.branchId);
+    const { printerFor } = await printHeader(conn, cart.restaurantId, cart.branchId);
     const isVoid = "reason" in what;
     const name = [cart.label, cart.holdLabel].filter(Boolean).join("  ");
     return {
-        printerId, type: isVoid ? "void" as const : "kitchen" as const, copies: 1, round: isVoid ? undefined : what.round,
+        printerId: printerFor("kitchen"), type: isVoid ? "void" as const : "kitchen" as const, copies: 1, round: isVoid ? undefined : what.round,
         pdfUrl: kitchenPdf(`carts/${cart.id}`, what),
         lines: [
             ...(isVoid ? [{ text: "VOID", bold: true, size: 2 }] : []),
@@ -455,10 +465,10 @@ const orderHead = (order: OrderRow, view: PresentedOrder): PrintLine[] => [
 export const buildKitchenJob = async (
     conn: Db, order: OrderRow, view: PresentedOrder, items: PresentedOrder["items"], what: { round: number } | { reason: string }
 ) => {
-    const { printerId } = await printHeader(conn, order.restaurantId, order.branchId!);
+    const { printerFor } = await printHeader(conn, order.restaurantId, order.branchId!);
     const isVoid = "reason" in what;
     return {
-        printerId, type: isVoid ? "void" as const : "kitchen" as const, copies: 1, round: isVoid ? undefined : what.round,
+        printerId: printerFor("kitchen"), type: isVoid ? "void" as const : "kitchen" as const, copies: 1, round: isVoid ? undefined : what.round,
         pdfUrl: kitchenPdf(`orders/${order.id}`, isVoid ? { reason: what.reason, voids: items } : what),
         lines: [
             ...(isVoid ? [{ text: "VOID", bold: true, size: 2 }] : []), ...orderHead(order, view),
@@ -469,7 +479,7 @@ export const buildKitchenJob = async (
 
 /** The bill before payment, or one part of a split bill. A paid part prints as its receipt. */
 export const buildBillJob = async (conn: Db, order: OrderRow, view: PresentedOrder, check?: ReturnType<typeof presentCheck>) => {
-    const { title, printerId } = await printHeader(conn, order.restaurantId, order.branchId!);
+    const { title, printerFor } = await printHeader(conn, order.restaurantId, order.branchId!);
     const items = view.items.filter((i) => i.quantity > 0);
     const mine = check?.items?.flatMap((c) => {
         const item = items.find((i) => i.id === c.orderItemId);
@@ -477,7 +487,7 @@ export const buildBillJob = async (conn: Db, order: OrderRow, view: PresentedOrd
     });
     const paid = check?.status === "paid";
     return {
-        printerId, type: paid ? "receipt" as const : "check" as const, copies: 1, pdfUrl: orderPdf(order.id, check?.id),
+        printerId: printerFor("receipt"), type: paid ? "receipt" as const : "check" as const, copies: 1, pdfUrl: orderPdf(order.id, check?.id),
         lines: [
             ...title, ...orderHead(order, view), { text: `${check ? check.label.toUpperCase() : "CHECK"} - ${paid ? "PAID" : "NOT PAID"}`, bold: true },
             ...(mine ?? items).flatMap((i) => itemLines(i, true)),
@@ -490,13 +500,13 @@ export const buildBillJob = async (conn: Db, order: OrderRow, view: PresentedOrd
 };
 
 export const buildOrderJobs = async (conn: Db, order: OrderRow, view: PresentedOrder, types: ("kitchen" | "receipt" | "void")[]) => {
-    const { title, printerId } = await printHeader(conn, order.restaurantId, order.branchId!);
+    const { title, printerFor } = await printHeader(conn, order.restaurantId, order.branchId!);
     const number = orderHead(order, view);
     const items = view.items.filter((i) => i.quantity > 0);
     // المطبخ لا يعرف شيئاً عما لم يُرسل
     const cooked = view.dineIn ? items.filter((i) => i.sentAt) : items;
     return types.map((type) => ({
-        printerId, type, copies: 1, round: type === "kitchen" ? 1 : undefined, 
+        printerId: printerFor(type === "receipt" ? "receipt" : "kitchen"), type, copies: 1, round: type === "kitchen" ? 1 : undefined, 
         pdfUrl: type === "receipt" ? orderPdf(order.id) : kitchenPdf(`orders/${order.id}`, { all: type }),
         lines: (type === "receipt"
             ? [

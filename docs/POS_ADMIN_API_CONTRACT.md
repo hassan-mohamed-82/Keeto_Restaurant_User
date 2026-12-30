@@ -40,7 +40,7 @@ Show `message` to the user and use `details.reason` in the code. A failed valida
 
 ## PART 1: SETUP
 
-**Everything here is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, then `add_pos_cart_kitchen.sql`, before starting the new code.
+**Everything here is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, then `add_pos_cart_kitchen.sql`, then `add_printer_role.sql`, before starting the new code.
 
 ### 1.1 Cashiers who log in: `/cashier-men`
 
@@ -132,6 +132,18 @@ Platforms belong to the whole restaurant: a user limited to one branch can only 
 ### 1.6 Product: POS, online or both
 
 In the product API: `channel` is `"pos"`, `"online"` or `"all"`. The admin panel only needs to show the option.
+
+### 1.7 Printers: `/printers`
+
+A branch with one printer needs nothing: leave `role` as `all`. With more, set `role` on each one:
+
+| **role** | **What it prints** |
+|---|---|
+| `kitchen` | Kitchen papers, and the void paper when an item is cancelled |
+| `receipt` | Receipts, checks before payment, and session, shift and day reports |
+| `all` | Everything that has no printer of its own |
+
+Use **one** `receipt` and **one** `kitchen` printer per branch. With two of the same role the server can't choose, and the cashier's app has to. Save the printer with its `branchId`, or it is never chosen automatically.
 
 ## PART 2: POS ORDERS, REPORTS AND MONEY
 
@@ -1737,7 +1749,7 @@ Response:
 
 #### Printers
 
-**POST `/restaurant/printers`**: Create printer. type is network or usb. ip and port are for network.
+**POST `/restaurant/printers`**: Create printer. type is network or usb. ip and port are for network. role is what it prints: kitchen (kitchen and void papers), receipt (receipts, checks and reports) or all (default). The server uses it to fill printerId in printJobs.
 
 Request:
 
@@ -1745,6 +1757,7 @@ Request:
 {
   "name": "Kitchen printer",
   "type": "network",
+  "role": "kitchen",
   "ip": "192.168.1.50",
   "port": 9100,
   "branchId": "branchId…"
@@ -1763,11 +1776,12 @@ Response:
   "port": 9100,
   "type": "network",
   "createdAt": "2026-12-14T08:00:00.000Z",
-  "updatedAt": "2026-12-14T08:00:00.000Z"
+  "updatedAt": "2026-12-14T08:00:00.000Z",
+  "role": "kitchen"
 }
 ```
 
-**GET `/restaurant/printers`**: Get all printers. Filters: search, branchId, type, page, limit, all=true.
+**GET `/restaurant/printers`**: Get all printers. Filters: search, branchId, type, role, page, limit, all=true.
 
 Response:
 
@@ -1783,7 +1797,8 @@ Response:
       "port": 9100,
       "type": "network",
       "createdAt": "2026-12-14T08:00:00.000Z",
-      "updatedAt": "2026-12-14T08:00:00.000Z"
+      "updatedAt": "2026-12-14T08:00:00.000Z",
+      "role": "kitchen"
     }
   ],
   "pagination": { "page": 1, "limit": 10, "total": 1, "pages": 1 }
@@ -1797,7 +1812,7 @@ Response:
 Request:
 
 ```json
-{ "name": "Kitchen printer 1" }
+{ "name": "Kitchen printer 1", "role": "kitchen" }
 ```
 
 **DELETE `/restaurant/printers/:id`**: Delete printer. This answer is directly in data.

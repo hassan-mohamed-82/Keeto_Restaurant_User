@@ -459,7 +459,7 @@ Branch setup and menu. The menu is cached on the server, and bootstrap is read f
 
 #### GET `/bootstrap`
 
-**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Load it again on the socket event bootstrap.updated and when the socket reconnects. No event is sent when canStart changes only because time passed, so load it again when the start shift screen opens. Only active platforms and accounts are returned. canStart is true for every shift the cashier can start now; two close shifts can both be true. canStartFrom is the earliest time it can start. isDefault marks the one the server picks when shiftId is not sent, at most one. financialAccounts[].imageUrl is the picture the admin set for the account, or null. isClosed is true when the admin already closed the whole shift for today; it can not be started again until its next day. Currency, tax, service charge, printers and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
+**Load branch setup.** Order types, platforms, shifts, and cash points with their accounts. Load it again on the socket event bootstrap.updated and when the socket reconnects. No event is sent when canStart changes only because time passed, so load it again when the start shift screen opens. Only active platforms and accounts are returned. canStart is true for every shift the cashier can start now; two close shifts can both be true. canStartFrom is the earliest time it can start. isDefault marks the one the server picks when shiftId is not sent, at most one. financialAccounts[].imageUrl is the picture the admin set for the account, or null. isClosed is true when the admin already closed the whole shift for today; it can not be started again until its next day. printers are the printers of this branch, and those the admin saved without a branch. The app connects to them itself: network by ip and port (port null means use 9100), usb by the name installed on the device, because the server does not know the USB address. printerId in printJobs matches printers[].id. role is what it prints: kitchen, receipt (receipts, checks and reports) or all. For each paper the server picks the printer of the branch with that role, or else the one with role all. printerId is null when none or more than one fits, or the printer has no branch; then the app chooses. Currency, tax, service charge and cancel reasons are not in it: totals come from the server, and note items come with each product in the menu.
 
 Response:
 
@@ -522,6 +522,24 @@ Response:
     }
   ],
   "captains": [ { "id": "cp1…", "name": "Karim", "hallIds": [ "h1…" ] } ],
+  "printers": [
+    {
+      "id": "p1…",
+      "name": "Kitchen printer",
+      "type": "network",
+      "role": "kitchen",
+      "ip": "192.168.1.50",
+      "port": 9100
+    },
+    {
+      "id": "p2…",
+      "name": "EPSON TM-T20",
+      "type": "usb",
+      "role": "receipt",
+      "ip": null,
+      "port": null
+    }
+  ],
   "shifts": [
     {
       "id": "sh1…",
@@ -2495,7 +2513,7 @@ Each terminal joins the room of its branch after login.
 | `table.updated` | `{ tableId, state, orderId }` | Built. Table opened, moved, merged, billed or freed. Merged tables get one event each, with the same orderId |
 | `kitchen.round` | `{ orderId or cartId, round, printerIds }` | Built. Items sent, so a kitchen display can show them |
 | `menu.updated` | `{ changedAt }` | Built. Something in the menu may have changed: an admin or SuperAdmin edit, or an offer or discount that started or ended. Sent to every terminal of the restaurant (of all restaurants for a SuperAdmin edit or a discount), up to 2 seconds after the change; many edits in a row send one. Call /menu again, and compare version to skip redrawing the menu |
-| `bootstrap.updated` | `{ changedAt }` | Built. Something in /bootstrap may have changed: shifts, POS, financial accounts, order types, platforms, captains or the branch. Sent to every terminal of the restaurant up to 2 seconds after the edit (of all restaurants when the SuperAdmin edits a branch). Also sent at once to the branch when a session opens or closes, because inUse changed. Call /bootstrap again. A platform or branch edit sends menu.updated too |
+| `bootstrap.updated` | `{ changedAt }` | Built. Something in /bootstrap may have changed: shifts, POS, financial accounts, order types, platforms, captains, printers or the branch. Sent to every terminal of the restaurant up to 2 seconds after the edit (of all restaurants when the SuperAdmin edits a branch). Also sent at once to the branch when a session opens or closes, because inUse changed. Call /bootstrap again. A platform or branch edit sends menu.updated too |
 | `session.closed` | `{ sessionId, cashPointId, cashierManId }` | Built. A session was closed. Sent to every terminal of the branch: that POS is free now, and the cashier's other terminals drop the session |
 
 ## PART 4: DECISIONS AND PENDING ITEMS
@@ -2534,4 +2552,4 @@ Each terminal joins the room of its branch after login.
 1. Manual discount.
 2. Dine-in: service charge, coupons, a captain login, and ordering from the table QR.
 3. Shipping companies and automatic dispatch for POS deliveries, and loyalty points for POS orders.
-4. Printers have no category or role. `printerId` is filled only when the branch has one printer; otherwise it is `null` and the app chooses.
+4. Printers by menu category, such as grill and drinks: all kitchen items go to the kitchen printer.

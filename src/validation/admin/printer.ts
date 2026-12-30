@@ -23,6 +23,9 @@ const normalizePrinterFields = (obj: any) => {
     return obj;
 };
 
+/** receipt = receipts, checks and reports. all = everything */
+const printerRole = z.enum(["all", "receipt", "kitchen"], { message: "role must be 'all', 'receipt' or 'kitchen'" });
+
 export const createPrinterSchema = z.preprocess(
     normalizePrinterFields,
     z.object({
@@ -33,6 +36,7 @@ export const createPrinterSchema = z.preprocess(
             required_error: "type is required",
             invalid_type_error: "type must be 'usb' or 'network'",
         }),
+        role: printerRole.optional().default("all"),
         branchId: z.string().uuid("branchId must be a valid UUID").optional().nullable(),
         branch_id: z.string().optional(),
     })
@@ -45,6 +49,7 @@ export const updatePrinterSchema = z.preprocess(
         ip: z.string().max(100).optional().nullable(),
         port: z.preprocess(preprocessInt, z.number().int().min(1).max(65535).optional().nullable()),
         type: z.enum(["usb", "network"]).optional(),
+        role: printerRole.optional(),
         branchId: z.string().uuid("branchId must be a valid UUID").optional().nullable(),
         branch_id: z.string().optional(),
     })
@@ -67,6 +72,7 @@ export const printerQuerySchema = z.object({
     branch_id: z.string().optional(),
     branchId: z.string().optional(),
     type: z.enum(["usb", "network"]).optional(),
+    role: printerRole.optional(),
 });
 
 export type CreatePrinterInput = z.infer<typeof createPrinterSchema>;

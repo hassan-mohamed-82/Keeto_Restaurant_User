@@ -269,8 +269,8 @@ const salesLines = (t: PosReport["totals"]): PrintLine[] => [
 ];
 
 const slip = async (restaurantId: string, branchId: string, type: "session_report" | "shift_report" | "z_report", lines: PrintLine[]) => {
-    const { title, printerId } = await printHeader(db, restaurantId, branchId);
-    return { printerId, type, copies: 1, lines: [...title, ...lines, row("Printed", at(new Date()))] };
+    const { title, printerFor } = await printHeader(db, restaurantId, branchId);
+    return { printerId: printerFor("receipt"), type, copies: 1, lines: [...title, ...lines, row("Printed", at(new Date()))] };
 };
 
 /** X report while the session is open, Z report after it closes. */

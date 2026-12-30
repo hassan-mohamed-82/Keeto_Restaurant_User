@@ -24,7 +24,7 @@ const getRestaurantId = (req: Request): string => {
 export const createPrinter = async (req: Request, res: Response) => {
     const restaurantId = getRestaurantId(req);
 
-    const { name, ip, port, type, branchId, branch_id } = req.body;
+    const { name, ip, port, type, role, branchId, branch_id } = req.body;
 
     const resolvedBranchId: string | null = branchId || branch_id || null;
 
@@ -52,6 +52,7 @@ export const createPrinter = async (req: Request, res: Response) => {
         ip: ip ? String(ip).trim() : null,
         port: port ? Number(port) : null,
         type: type as "usb" | "network",
+        role,
     });
 
     const [created] = await db
@@ -86,6 +87,8 @@ export const getAllPrinters = async (req: Request, res: Response) => {
     if (typeFilter && ["usb", "network"].includes(typeFilter)) {
         conditions.push(eq(printers.type, typeFilter as "usb" | "network"));
     }
+    const roleFilter = req.query.role as "all" | "receipt" | "kitchen" | undefined;
+    if (roleFilter) conditions.push(eq(printers.role, roleFilter));
     if (search) conditions.push(like(printers.name, `%${search}%`));
 
     const whereClause = and(...conditions);
@@ -170,7 +173,7 @@ export const updatePrinter = async (req: Request, res: Response) => {
         throw new NotFound("Printer not found");
     }
 
-    const { name, ip, port, type, branchId, branch_id } = req.body;
+    const { name, ip, port, type, role, branchId, branch_id } = req.body;
 
     const resolvedBranchId: string | null | undefined =
         branchId !== undefined
@@ -207,6 +210,7 @@ export const updatePrinter = async (req: Request, res: Response) => {
     if (ip !== undefined) updateData.ip = ip ? String(ip).trim() : null;
     if (port !== undefined) updateData.port = port ? Number(port) : null;
     if (type !== undefined) updateData.type = type;
+    if (role !== undefined) updateData.role = role;
     if (resolvedBranchId !== undefined) updateData.branchId = resolvedBranchId;
 
     await db.update(printers).set(updateData).where(eq(printers.id, id));
