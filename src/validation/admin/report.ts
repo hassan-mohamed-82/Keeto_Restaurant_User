@@ -81,6 +81,9 @@ export const compareReportQuerySchema = z.object({
     // comma separated food ids
     foodIds: z.string().optional(),
     lang: z.enum(["ar", "en"]).optional(),
+    // pages of the items list (Excel always has all of them)
+    page: z.string().regex(/^[1-9]\d*$/, "page must be a positive number").optional(),
+    limit: z.string().regex(/^([1-9]\d?|100)$/, "limit must be 1 to 100").optional(),
 });
 
 export type CompareReportQuery = z.infer<typeof compareReportQuerySchema>;

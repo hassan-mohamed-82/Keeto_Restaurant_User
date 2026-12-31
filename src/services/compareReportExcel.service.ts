@@ -17,10 +17,10 @@ const TEXT = {
         metric: "Metric", difference: "Difference", percent: "Change %", 
         name: "Name", quantity: "Quantity", units: "Offer units", revenue: "Revenue",
         unattributed: "Offer orders whose offer could not be identified (not in offer revenue)",
-        users: "Customers", orders: "Orders", guestOrders: "Guest orders (no account)", grossRevenue: "Gross revenue",
-        averageOrderGross: "Average gross per order", averageUserGross: "Average gross per customer",
+        newUsers: "New customers", orders: "Orders", guestOrders: "Guest orders (no account)", grossRevenue: "Gross revenue",
+        averageOrderGross: "Average gross per order", averageNewUserGross: "Average gross per new customer",
         offerOrders: "Orders with offers", offerUnits: "Offer units",
-        offerRevenue: "Offer revenue", offerRevenueShare: "Offer revenue / gross revenue %",
+        offerRevenue: "Offer revenue", offerRevenueShare: "Offer revenue / gross revenue %", totalDiscount: "Total discounts",
         sunday: "Sunday", monday: "Monday", tuesday: "Tuesday", wednesday: "Wednesday", thursday: "Thursday", friday: "Friday", saturday: "Saturday",
     },
     ar: {
@@ -29,18 +29,18 @@ const TEXT = {
         metric: "المؤشر", difference: "الفرق", percent: "نسبة التغير %", 
         name: "الاسم", quantity: "الكمية", units: "وحدات العروض", revenue: "الإيرادات",
         unattributed: "طلبات عروض لم يمكن تحديد العرض فيها (غير محسوبة في إيرادات العروض)",
-        users: "عدد العملاء", orders: "عدد الطلبات", guestOrders: "طلبات بدون حساب", grossRevenue: "الإيرادات العامة",
-        averageOrderGross: "متوسط إيراد الطلب", averageUserGross: "متوسط إيراد العميل",
+        newUsers: "العملاء الجدد", orders: "عدد الطلبات", guestOrders: "طلبات بدون حساب", grossRevenue: "الإيرادات العامة",
+        averageOrderGross: "متوسط إيراد الطلب", averageNewUserGross: "متوسط إيراد العميل الجديد",
         offerOrders: "طلبات بها عروض", offerUnits: "وحدات العروض",
-        offerRevenue: "إيرادات العروض", offerRevenueShare: "نسبة إيرادات العروض من الإيرادات العامة %",
+        offerRevenue: "إيرادات العروض", offerRevenueShare: "نسبة إيرادات العروض من الإيرادات العامة %", totalDiscount: "إجمالي الخصومات",
         sunday: "الأحد", monday: "الاثنين", tuesday: "الثلاثاء", wednesday: "الأربعاء", thursday: "الخميس", friday: "الجمعة", saturday: "السبت",
     },
 };
 
 const METRICS: [keyof CompareSummary, string][] = [
-    ["users", INTEGER], ["orders", INTEGER], ["guestOrders", INTEGER],
-    ["grossRevenue", MONEY], ["averageOrderGross", MONEY], ["averageUserGross", MONEY],
-    ["offerOrders", INTEGER], ["offerUnits", INTEGER], ["offerRevenue", MONEY], ["offerRevenueShare", PERCENT],
+    ["newUsers", INTEGER], ["orders", INTEGER], ["guestOrders", INTEGER],
+    ["grossRevenue", MONEY], ["averageOrderGross", MONEY], ["averageNewUserGross", MONEY],
+    ["offerOrders", INTEGER], ["offerUnits", INTEGER], ["offerRevenue", MONEY], ["offerRevenueShare", PERCENT], ["totalDiscount", MONEY],
 ];
 
 const styleHeader = (row: ExcelJS.Row) => row.eachCell((cell) => {

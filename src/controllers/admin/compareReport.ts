@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
-import { and, eq, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, lte, notInArray, sql } from "drizzle-orm";
 import { db } from "../../models/connection";
-import { branches, food, offerFoods, offers, orderItems, orderRefunds, orders, restaurants } from "../../models/schema";
+import { branches, food, orderItems, orderRefunds, orders, restaurants } from "../../models/schema";
 import { ForbiddenError, UnauthorizedError } from "../../Errors";
 import { NotFound } from "../../Errors/NotFound";
 import { SuccessResponse } from "../../utils/response";
@@ -9,12 +9,14 @@ import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
 import { fromCents, toCents } from "../../helpers/money.helper";
 import {
     buildDay, change, compareSummaries, readDay,
-    type CompareItem, type CompareOffer, type CompareOrder, type Day, type DayResult,
+    type CompareItem, type CompareOrder, type Day, type DayResult,
 } from "../../helpers/compareReport.helper";
 import { buildCompareReportWorkbook } from "../../services/compareReportExcel.service";
+import { loadFoodDeals, loadOffers } from "../../services/foodDeals.service";
 import type { CompareReportQuery } from "../../validation/admin/report";
 
 const BATCH = 500;
+const DEFAULT_LIMIT = 10;
 
 const inBatches = async <T>(ids: string[], load: (batch: string[]) => Promise<T[]>) => {
     const rows: T[] = [];
@@ -47,7 +49,8 @@ const loadScope = async (req: Request, requested?: string) => {
 const loadSales = async (restaurantId: string, branchId: string | undefined, day: Day) => {
     const rows = await db.select({
         id: orders.id, userId: orders.userId, totalAmount: orders.totalAmount,
-        offerId: orders.offerId, isBundle: orders.isBundle,
+        offerId: orders.offerId, isBundle: orders.isBundle, createdAt: orders.createdAt,
+        discountId: orders.discountId, discountSource: orders.discountSource, discountAmount: orders.discountAmount,
     }).from(orders).where(and(
         eq(orders.restaurantId, restaurantId),
         branchId ? eq(orders.branchId, branchId) : undefined,
@@ -73,23 +76,17 @@ const loadSales = async (restaurantId: string, branchId: string | undefined, day
     const sales: CompareOrder[] = rows.map((r) => ({
         ...r, isBundle: Boolean(r.isBundle), refunded: fromCents(toCents(refunded.get(r.id) ?? "0")),
     }));
-    return { orders: sales, items };
-};
-
-const loadOffers = async (restaurantId: string): Promise<CompareOffer[]> => {
-    const rows = await db.select({
-        id: offers.id, name: offers.name, nameAr: offers.nameAr, price: offers.price,
-        foodId: offerFoods.foodId, quantity: offerFoods.quantity,
-    }).from(offers)
-        .innerJoin(offerFoods, eq(offerFoods.offerId, offers.id))
-        .where(eq(offers.restaurantId, restaurantId));
-
-    const byId = new Map<string, CompareOffer>();
-    for (const { foodId, quantity, ...offer } of rows) {
-        if (!byId.has(offer.id)) byId.set(offer.id, { ...offer, foods: [] });
-        byId.get(offer.id)!.foods.push({ foodId, quantity });
-    }
-    return [...byId.values()];
+    // New customer: no counted order at the restaurant (any branch) before this day
+    const userIds = [...new Set(sales.flatMap((s) => (s.userId ? [s.userId] : [])))];
+    const returning = await inBatches(userIds, (batch) => db.selectDistinct({ userId: orders.userId }).from(orders).where(and(
+        eq(orders.restaurantId, restaurantId),
+        inArray(orders.userId, batch),
+        excludeUnpaidVisaOrders(),
+        notInArray(orders.status, ["cancelled", "refund", "failed"]),
+        lt(orders.createdAt, day.start),
+    )));
+    const old = new Set(returning.map((r) => r.userId));
+    return { orders: sales, items, newUserIds: new Set(userIds.filter((id) => !old.has(id))) };
 };
 
 const buildReport = async (req: Request) => {
@@ -99,10 +96,10 @@ const buildReport = async (req: Request) => {
     const startDay = readDay(query.startDate);
     const endDay = readDay(query.endDate);
 
-    const offerList = await loadOffers(scope.restaurant.id);
+    const [offerList, dealList] = await Promise.all([loadOffers(scope.restaurant.id), loadFoodDeals(scope.restaurant.id)]);
     const load = async (day: Day) => {
         const sales = await loadSales(scope.restaurant.id, scope.branch?.id, day);
-        return buildDay(sales.orders, sales.items, offerList, foodIds);
+        return buildDay({ ...sales, offers: offerList, foodDeals: dealList, foodIds });
     };
     const [start, end] = await Promise.all([load(startDay), load(endDay)]);
 
@@ -123,17 +120,24 @@ const buildReport = async (req: Request) => {
         };
     }).sort((a, b) => Number(b.endDate.revenue) - Number(a.endDate.revenue));
 
-    const offerById = new Map(offerList.map((o) => [o.id, o]));
-    const offerRows = [...new Set([...start.offers.keys(), ...end.offers.keys()])].map((id) => {
-        const first = start.offers.get(id) ?? { units: 0, cents: 0 };
-        const second = end.offers.get(id) ?? { units: 0, cents: 0 };
-        return {
-            offerId: id, name: offerById.get(id)!.name, nameAr: offerById.get(id)!.nameAr,
-            startDate: { units: first.units, revenue: fromCents(first.cents) },
-            endDate: { units: second.units, revenue: fromCents(second.cents) },
-            change: { units: change(second.units, first.units), revenue: change(second.cents / 100, first.cents / 100) },
-        };
-    }).sort((a, b) => Number(b.endDate.revenue) - Number(a.endDate.revenue));
+    // type "bundle": offerId is the offer. type "food" (offer price) and "discount": offerId is the food
+    const dealById = new Map(dealList.map((d) => [d.foodId, d]));
+    const offerRows = ([
+        ["bundle", start.offers, end.offers, new Map(offerList.map((o) => [o.id, o]))],
+        ["food", start.foodOffers, end.foodOffers, dealById],
+        ["discount", start.discounts, end.discounts, dealById],
+    ] as const).flatMap(([type, startSales, endSales, byId]) =>
+        [...new Set([...startSales.keys(), ...endSales.keys()])].map((id) => {
+            const first = startSales.get(id) ?? { units: 0, cents: 0 };
+            const second = endSales.get(id) ?? { units: 0, cents: 0 };
+            const info: { name: string; nameAr: string | null } = byId.get(id)!;
+            return {
+                offerId: id, type, name: info.name, nameAr: info.nameAr,
+                startDate: { units: first.units, revenue: fromCents(first.cents) },
+                endDate: { units: second.units, revenue: fromCents(second.cents) },
+                change: { units: change(second.units, first.units), revenue: change(second.cents / 100, first.cents / 100) },
+            };
+        })).sort((a, b) => Number(b.endDate.revenue) - Number(a.endDate.revenue));
 
     const dayResult = (day: Day, result: DayResult) => ({
         date: day.date, weekday: day.weekday, summary: result.summary,
@@ -156,8 +160,18 @@ export type CompareReport = Awaited<ReturnType<typeof buildReport>>;
 // ==========================================
 // GET /report/compare
 // ==========================================
-export const getCompareReport = async (req: Request, res: Response) =>
-    SuccessResponse(res, { message: "Compare report fetched successfully", data: await buildReport(req) });
+export const getCompareReport = async (req: Request, res: Response) => {
+    const query = req.query as unknown as CompareReportQuery;
+    const page = Number(query.page ?? 1);
+    const limit = Number(query.limit ?? DEFAULT_LIMIT);
+    const report = await buildReport(req);
+    const totalItems = report.items.length;
+    const items = {
+        data: report.items.slice((page - 1) * limit, page * limit),
+        pagination: { page, limit, totalItems, totalPages: Math.ceil(totalItems / limit) },
+    };
+    return SuccessResponse(res, { message: "Compare report fetched successfully", data: { ...report, items } });
+};
 
 // ==========================================
 // GET /report/compare/export  (Excel)

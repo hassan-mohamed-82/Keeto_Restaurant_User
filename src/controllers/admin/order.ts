@@ -74,6 +74,9 @@ import {
     ORDER_SOURCE_LABELS,
 } from "../../services/ordersReportPdfService";
 import { isPosOrder, notPosOrder, posDetailsJoin, posOrderColumns } from "../../helpers/posOrderDetails.helper";
+import { orderProductSavings } from "../../helpers/compareReport.helper";
+import { loadFoodDeals, loadOffers } from "../../services/foodDeals.service";
+import { fromCents, toCents } from "../../helpers/money.helper";
 import { orderReceipt, sendReceipt } from "../../helpers/posReceipt.helper";
 import { withPosPayment } from "../../helpers/posPaymentLabel.helper";
 
@@ -1142,6 +1145,20 @@ export const getRestaurantOrderById = async (req: Request, res: Response) => {
         }
     }
 
+    // Food and restaurant discounts are already inside the item prices, so work out what they took off
+    const orderRestaurantId = orderDetail.order.restaurantId;
+    const productDiscountCents = orderRestaurantId && items.length
+        ? orderProductSavings(
+            {
+                ...orderDetail.order, userId: orderDetail.order.userId ?? null,
+                isBundle: Boolean(orderDetail.order.isBundle), refunded: "0",
+            },
+            items.map((i) => ({ ...i, orderId: orderDetail.order.id, refundedQuantity: 0 })),
+            orderDetail.order.isBundle || orderDetail.order.offerId ? await loadOffers(orderRestaurantId) : [],
+            await loadFoodDeals(orderRestaurantId, items.map((i) => i.foodId)),
+        )
+        : 0;
+
     return SuccessResponse(res, {
         message: "Get order details success",
         data: {
@@ -1182,6 +1199,10 @@ export const getRestaurantOrderById = async (req: Request, res: Response) => {
                 couponName: couponDetails?.name ?? null,
                 couponNameAr: couponDetails?.nameAr ?? null,
                 couponNameFr: couponDetails?.nameFr ?? null,
+                // discountAmount above is only coupon / first order. These include the item discounts
+                productDiscountAmount: fromCents(productDiscountCents),
+                totalDiscountAmount: fromCents(productDiscountCents + toCents(orderDetail.order.discountAmount ?? "0")),
+                subtotalBeforeDiscount: fromCents(toCents(orderDetail.order.subtotal ?? "0") + productDiscountCents),
             },
             rating: orderDetail.order.rating,
             ratingComment: orderDetail.order.ratingComment,
