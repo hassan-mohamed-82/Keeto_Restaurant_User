@@ -12,8 +12,15 @@ const filters = {
     groupModuleId: id, financialAccountId: id,
 };
 
+const lang = z.enum(["ar", "en"]).optional();
+
 export const posDailyReportSchema = z.object(filters);
 export const posShiftsReportSchema = z.object({ ...filters, page, limit: page });
 export const posProductsReportSchema = z.object({
     ...filters, categoryId: id, search: z.string().trim().max(100).optional(), sortBy: z.enum(["quantity", "sales"]).optional(), page, limit: page,
 });
+
+/** The same report as a receipt. */
+export const posDailyReceiptSchema = posDailyReportSchema.extend({ lang });
+export const posShiftsReceiptSchema = posShiftsReportSchema.extend({ lang });
+export const posProductsReceiptSchema = posProductsReportSchema.extend({ lang });

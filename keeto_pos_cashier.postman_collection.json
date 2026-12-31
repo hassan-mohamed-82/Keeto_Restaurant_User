@@ -223,6 +223,7 @@
                   "    const data = pm.response.json().data;",
                   "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
                   "    save(\"sessionId\", data?.data?.session?.id);",
+                  "    save(\"cashierShiftId\", data?.data?.cashierShiftId);",
                   "}"
                 ]
               }
@@ -277,6 +278,35 @@
               ]
             },
             "description": "The Continue answer to the shift.ended socket event. Refused with SHIFT_TIME_NOT_ENDED before the end time."
+          },
+          "response": []
+        },
+        {
+          "name": "My shift report (PDF)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pos/shifts/{{cashierShiftId}}/receipt?lang=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pos",
+                "shifts",
+                "{{cashierShiftId}}",
+                "receipt"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "ar",
+                  "description": "ar | en",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "The shift report in the receipt design. Works before and after closing."
           },
           "response": []
         },
@@ -390,6 +420,35 @@
                 "summary"
               ]
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Session report (PDF)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pos/sessions/{{sessionId}}/receipt?lang=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pos",
+                "sessions",
+                "{{sessionId}}",
+                "receipt"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "ar",
+                  "description": "ar | en",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "X report while the session is open, Z report after it closes."
           },
           "response": []
         },
@@ -2755,6 +2814,47 @@
             "description": "All cashiers of the branch, with a slip to print. The cashier needs pos.reports.view in roles."
           },
           "response": []
+        },
+        {
+          "name": "Day report (PDF)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pos/reports/day/receipt?date=2026-12-23&shiftId={{shiftId}}&lang=ar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pos",
+                "reports",
+                "day",
+                "receipt"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2026-12-23",
+                  "description": "Default: today",
+                  "disabled": false
+                },
+                {
+                  "key": "shiftId",
+                  "value": "{{shiftId}}",
+                  "description": "Only this shift",
+                  "disabled": false
+                },
+                {
+                  "key": "lang",
+                  "value": "ar",
+                  "description": "ar | en",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "The day report in the receipt design."
+          },
+          "response": []
         }
       ]
     }
@@ -2807,6 +2907,11 @@
     },
     {
       "key": "sessionId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cashierShiftId",
       "value": "",
       "type": "string"
     },

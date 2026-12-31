@@ -51,9 +51,9 @@ export interface OrderReceiptData {
 }
 
 // 80mm thermal roll
-const PAGE_WIDTH = 226;
-const MARGIN = 10;
-const CONTENT = PAGE_WIDTH - MARGIN * 2;
+export const PAGE_WIDTH = 226;
+export const MARGIN = 10;
+export const CONTENT = PAGE_WIDTH - MARGIN * 2;
 const REGULAR = "ReceiptRegular";
 const BOLD = "ReceiptBold";
 
@@ -89,7 +89,7 @@ function visualOrder(words: string[]): string[] {
  * Draws (possibly wrapped) text inside a box and returns its height.
  * Words are placed one by one so Arabic spacing and order stay correct.
  */
-function writeText(
+export function writeText(
     doc: PDFKit.PDFDocument,
     value: string,
     x: number,
@@ -177,10 +177,11 @@ function drawReceipt(doc: PDFKit.PDFDocument, data: OrderReceiptData): number {
     y += 6;
 
     // ─── Order number box ───────────────────
-    doc.lineWidth(1.2).strokeColor("#000000").roundedRect(MARGIN, y, CONTENT, 46, 5).stroke();
     writeText(doc, `#${data.orderNumber}`, MARGIN, y + 1, CONTENT, { size: 19, bold: true, align: "center" });
-    writeText(doc, data.orderType, MARGIN, y + 27, CONTENT, { size: 10, bold: true, align: "center" });
-    y += 52;
+    // 16 is one line. A long platform name takes more
+    const extra = writeText(doc, data.orderType, MARGIN, y + 27, CONTENT, { size: 10, bold: true, align: "center" }) - 16;
+    doc.lineWidth(1.2).strokeColor("#000000").roundedRect(MARGIN, y, CONTENT, 46 + extra, 5).stroke();
+    y += 52 + extra;
 
     if (data.notice) sectionTitle(data.notice);
 
@@ -292,7 +293,7 @@ function drawReceipt(doc: PDFKit.PDFDocument, data: OrderReceiptData): number {
     return y + MARGIN;
 }
 
-function createDocument(height: number) {
+export function createReceiptPage(height: number) {
     // margin 0: all positions are explicit, so PDFKit never adds a page on its own
     const doc = new PDFDocument({ margin: 0, size: [PAGE_WIDTH, height] });
     registerFonts(doc);
@@ -302,9 +303,9 @@ function createDocument(height: number) {
 /** Single-page receipt whose height fits its content. */
 export function buildOrderReceiptPDF(data: OrderReceiptData, output: NodeJS.WritableStream) {
     // First pass only measures the height; it is never written anywhere.
-    const height = Math.ceil(drawReceipt(createDocument(14400), data));
+    const height = Math.ceil(drawReceipt(createReceiptPage(14400), data));
 
-    const doc = createDocument(height);
+    const doc = createReceiptPage(height);
     doc.pipe(output);
     drawReceipt(doc, data);
     doc.end();

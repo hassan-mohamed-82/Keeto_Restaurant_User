@@ -194,6 +194,7 @@ With a customer and an address, `customer` is `{ "id", "name", "phone" }` and `a
   "sessionId": "s19…",
   "cashierManId": "cm2…",
   "groupModuleId": null,
+  "groupModuleName": null,
   "customer": { "id": "u77…", "name": "Mona Adel", "phone": "01005550123" },
   "delivery": null,
   "dineIn": null,
@@ -473,6 +474,7 @@ Response:
         "printerId": null,
         "type": "shift_report",
         "copies": 1,
+        "pdfUrl": "/api/pos/shifts/cs1…/receipt",
         "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
       }
     ]
@@ -724,6 +726,16 @@ Response:
 
 Errors: `409 SHIFT_NOT_STARTED`, `409 SHIFT_TIME_NOT_ENDED`.
 
+#### GET `/shifts/:id/receipt`
+
+**Shift report (PDF).** The report of the cashier’s own shift as a PDF for an 80 mm printer, in the design of the order receipt. The answer is the PDF file, not JSON. id is cashierShiftId. pdfUrl of the shift_report print job points here, also after logout, so download it before you delete the token. NOT FINAL is printed while a session is open.
+
+| **Query** | **Type** | **Notes** |
+|---|---|---|
+| `lang` | enum | ar (default) \| en |
+
+Errors: 404 not this cashier’s shift.
+
 #### POST `/shifts/close`
 
 **Close the shift, stay logged in.** The answer "Close shift" in the dialog. Close every open session first. After it, the cashier can start another shift without logging in again. No body. The answer has the sales of the shift and a slip to print.
@@ -751,6 +763,7 @@ Response:
       "printerId": null,
       "type": "shift_report",
       "copies": 1,
+      "pdfUrl": "/api/pos/shifts/cs1…/receipt",
       "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
     }
   ]
@@ -890,6 +903,7 @@ Response:
       "printerId": null,
       "type": "session_report",
       "copies": 1,
+      "pdfUrl": "/api/pos/sessions/s1…/receipt",
       "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
     }
   ]
@@ -897,6 +911,16 @@ Response:
 ```
 
 Plus all the **Sales fields** (section 2.0).
+
+#### GET `/sessions/:id/receipt`
+
+**Session report (PDF).** The X report while the session is open, and the Z report after it closes, as a PDF for an 80 mm printer, in the design of the order receipt. The answer is the PDF file, not JSON. pdfUrl of the session_report print job points here.
+
+| **Query** | **Type** | **Notes** |
+|---|---|---|
+| `lang` | enum | ar (default) \| en |
+
+Errors: 404 not this cashier’s session.
 
 #### POST `/sessions/:id/close`
 
@@ -943,6 +967,7 @@ Response:
       "printerId": null,
       "type": "session_report",
       "copies": 1,
+      "pdfUrl": "/api/pos/sessions/s1…/receipt",
       "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
     }
   ],
@@ -2382,7 +2407,7 @@ Errors: `409 ONLINE_ORDER`, 404 nothing to print.
 
 #### GET `/orders/:id/print`
 
-**Get print jobs.** pdfUrl is the same paper as a PDF: receipts, checks, kitchen and void tickets have it, reports do not. round is only on kitchen tickets. bold and size can be missing on a line: then it is normal text.
+**Get print jobs.** pdfUrl is the same paper as a PDF: receipts, checks, kitchen and void tickets have it. An order from a platform prints it next to the type, like TAKEAWAY - Talabat, on every paper; groupModuleName of the order is that name. round is only on kitchen tickets. bold and size can be missing on a line: then it is normal text.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -2488,6 +2513,7 @@ Response:
       "printerId": null,
       "type": "z_report",
       "copies": 1,
+      "pdfUrl": "/api/pos/reports/day/receipt?date=2026-12-14",
       "lines": [ { "text": "Keeto Grill", "bold": true, "size": 2 }, { "text": "Nasr City" } ]
     }
   ]
@@ -2495,6 +2521,20 @@ Response:
 ```
 
 Plus all the **Sales fields** (section 2.0).
+
+#### GET `/reports/day/receipt`
+
+**Day report (PDF).** The day report as a PDF for an 80 mm printer, in the design of the order receipt. The answer is the PDF file, not JSON. Needs pos.reports.view. pdfUrl of the z_report print job points here with the same date and shift.
+
+Permission: `pos.reports.view`
+
+| **Query** | **Type** | **Notes** |
+|---|---|---|
+| `date` | date | Default: today |
+| `shiftId` | uuid | Optional. Only this shift |
+| `lang` | enum | ar (default) \| en |
+
+Errors: `403 PERMISSION_DENIED`.
 
 ## PART 3: ERRORS AND REALTIME
 

@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../models/connection";
 import { cashierMen, cashierShifts, posSessions, shifts } from "../../models/schema";
-import { ConflictError, ForbiddenError } from "../../Errors";
+import { ConflictError, ForbiddenError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { cashDifference, fromCents, toCents } from "../../helpers/money.helper";
 import { findShiftForNow, presentShiftTimes } from "../../helpers/shiftTime.helper";
@@ -12,7 +12,8 @@ import { listOpenSessions, lockOpenShift, runOpeningTx, presentShift } from "../
 import { openFirstSession } from "./sessions";
 import { notifyDrawersChanged } from "../../services/socket/socketService";
 import { getCashier } from "../../middlewares/cashierAuth";
-import { buildShiftReport } from "../../helpers/posReport.helper";
+import { buildPosReport } from "../../helpers/posReport.helper";
+import { buildShiftReport, sendReport, shiftPaper } from "../../helpers/posReportPaper.helper";
 import type { DbTx } from "../../helpers/financialLedger.helper";
 
 // وردية الكاشير على الـ POS. إدارة الورديات نفسها في controllers/admin/shifts.ts
@@ -128,4 +129,14 @@ export const closeShift = async (_req: Request, res: Response) => {
     const closed = await db.transaction((tx) => closeOpenShift(tx, cashier.id));
     if (!closed) throw shiftNotStarted();
     return SuccessResponse(res, { message: "Shift closed", data: await withShiftReport(cashier, closed) });
+};
+
+// GET /shifts/:id/receipt?lang=ar|en — id هو cashierShiftId. تقرير وردية الكاشير نفسه PDF
+export const getShiftReceipt = async (req: Request, res: Response) => {
+    const cashier = getCashier(res);
+    const [shift] = await db.select({ id: cashierShifts.id, restaurantId: cashierShifts.restaurantId, branchId: cashierShifts.branchId }).from(cashierShifts)
+        .where(and(eq(cashierShifts.id, req.params.id), eq(cashierShifts.cashierManId, cashier.id))).limit(1);
+    if (!shift) throw new NotFound("Shift not found");
+    const report = await buildPosReport(eq(posSessions.cashierShiftId, shift.id));
+    await sendReport(res, shift, req.query.lang, "Shift", (t) => shiftPaper(report, t));
 };

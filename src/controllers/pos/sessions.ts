@@ -10,7 +10,8 @@ import { cashDifference, fromCents, toCents, toPositiveCents } from "../../helpe
 import {
     findOpenSessionOfPos, findOpenShift, listOpenSessions, lockOpenShift, runOpeningTx, runPosTx, presentSession, sessionNumber,
 } from "../../helpers/posSession.helper";
-import { buildPosReport, buildSessionSlip, loadDrawerMoves } from "../../helpers/posReport.helper";
+import { buildPosReport, loadDrawerMoves } from "../../helpers/posReport.helper";
+import { reportJob, sendReport, sessionPaper } from "../../helpers/posReportPaper.helper";
 import { ON_TABLE } from "../../helpers/posDineIn.helper";
 import { getCashier, type CashierMan } from "../../middlewares/cashierAuth";
 import { posDetailsJoin } from "../../helpers/posOrderDetails.helper";
@@ -156,8 +157,7 @@ const openTables = async (conn: DbTx | typeof db, sessionId: string) => conn.sel
 }).from(orders).innerJoin(posOrderDetails, posDetailsJoin).leftJoin(hallTables, eq(hallTables.id, posOrderDetails.tableId))
     .where(and(eq(posOrderDetails.posSessionId, sessionId), inArray(posOrderDetails.posStatus, [...ON_TABLE]))).orderBy(asc(orders.dailyOrderNumber));
 
-/** Sales and cash of one session. X report while it is open, Z report after it closes. */
-const sessionReport = async (cashierManId: string, id: string) => {
+const loadSession = async (cashierManId: string, id: string) => {
     const [found] = await db.select({ session: posSessions, name: cashiers.name, balance: FinancialAccounts.balance })
         .from(posSessions)
         .innerJoin(cashiers, eq(cashiers.id, posSessions.cashierId))
@@ -174,13 +174,21 @@ const sessionReport = async (cashierManId: string, id: string) => {
         ...moves(session.id),
         expected: session.status === "open" ? found.balance ?? "0.00" : session.expectedCash,
     };
-    const [{ sessions: [row], totals }, openOrders] = await Promise.all([
-        buildPosReport(eq(posSessions.id, session.id)), openTables(db, session.id),
+    const { sessions: [row], totals } = await buildPosReport(eq(posSessions.id, session.id));
+    return { session, name: found.name, cash, row, totals };
+};
+
+/** Sales and cash of one session. X report while it is open, Z report after it closes. */
+const sessionReport = async (cashierManId: string, id: string) => {
+    const { session, name, cash, row, totals } = await loadSession(cashierManId, id);
+    const [openOrders, job] = await Promise.all([
+        openTables(db, session.id),
+        reportJob(session.restaurantId, session.branchId, "session_report", `/api/pos/sessions/${session.id}/receipt`, (t) => sessionPaper(row, totals, cash, t)),
     ]);
     return {
-        ...presentSession(session, found.name), cash, ...totals, openOrders,
+        ...presentSession(session, name), cash, ...totals, openOrders,
         countedCash: session.countedCash, ...cashDifference("difference", session.difference), closedAt: session.closedAt,
-        printJobs: [await buildSessionSlip(session.restaurantId, row, totals, cash)],
+        printJobs: [job],
     };
 };
 
@@ -188,6 +196,12 @@ const sessionReport = async (cashierManId: string, id: string) => {
 export const getSessionSummary = async (req: Request, res: Response) => SuccessResponse(res, {
     message: "Session summary fetched successfully", data: await sessionReport(getCashier(res).id, req.params.id),
 });
+
+// GET /sessions/:id/receipt?lang=ar|en — تقرير الجلسة PDF بتصميم الفاتورة
+export const getSessionReceipt = async (req: Request, res: Response) => {
+    const { session, row, totals, cash } = await loadSession(getCashier(res).id, req.params.id);
+    await sendReport(res, session, req.query.lang, `Session_${row.number}`, (t) => sessionPaper(row, totals, cash, t));
+};
 
 // POST /sessions/:id/close  { countedCash, note? }
 export const closeSession = async (req: Request, res: Response) => {

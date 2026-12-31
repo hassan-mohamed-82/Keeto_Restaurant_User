@@ -4323,6 +4323,255 @@
                 "description": "Quantity and sales of each product."
               },
               "response": []
+            },
+            {
+              "name": "Daily report as a receipt (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/pos/reports/daily/receipt?orderType=takeaway&groupModuleId={{groupModuleId}}&financialAccountId={{cashAccountId}}&branchId={{branchId}}&cashPointId={{cashPointId}}&cashierManId={{cashierManId}}&shiftId={{shiftId}}&lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "pos",
+                    "reports",
+                    "daily",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "from",
+                      "value": "2026-12-01",
+                      "description": "A day, or a day with time: 2026-12-01T14:00. Default: today",
+                      "disabled": true
+                    },
+                    {
+                      "key": "to",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    },
+                    {
+                      "key": "orderType",
+                      "value": "takeaway",
+                      "description": "takeaway | delivery | dine_in",
+                      "disabled": false
+                    },
+                    {
+                      "key": "groupModuleId",
+                      "value": "{{groupModuleId}}",
+                      "description": "Platform",
+                      "disabled": false
+                    },
+                    {
+                      "key": "financialAccountId",
+                      "value": "{{cashAccountId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "cashPointId",
+                      "value": "{{cashPointId}}",
+                      "description": "POS id",
+                      "disabled": false
+                    },
+                    {
+                      "key": "cashierManId",
+                      "value": "{{cashierManId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "shiftId",
+                      "value": "{{shiftId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "The same report for the 80 mm receipt printer."
+              },
+              "response": []
+            },
+            {
+              "name": "Shifts report as a receipt (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/pos/reports/shifts/receipt?orderType=takeaway&groupModuleId={{groupModuleId}}&financialAccountId={{cashAccountId}}&branchId={{branchId}}&cashPointId={{cashPointId}}&cashierManId={{cashierManId}}&shiftId={{shiftId}}&lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "pos",
+                    "reports",
+                    "shifts",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "from",
+                      "value": "2026-12-01",
+                      "description": "A day, or a day with time: 2026-12-01T14:00. Default: today",
+                      "disabled": true
+                    },
+                    {
+                      "key": "to",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    },
+                    {
+                      "key": "orderType",
+                      "value": "takeaway",
+                      "description": "takeaway | delivery | dine_in",
+                      "disabled": false
+                    },
+                    {
+                      "key": "groupModuleId",
+                      "value": "{{groupModuleId}}",
+                      "description": "Platform",
+                      "disabled": false
+                    },
+                    {
+                      "key": "financialAccountId",
+                      "value": "{{cashAccountId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "cashPointId",
+                      "value": "{{cashPointId}}",
+                      "description": "POS id",
+                      "disabled": false
+                    },
+                    {
+                      "key": "cashierManId",
+                      "value": "{{cashierManId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "shiftId",
+                      "value": "{{shiftId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "The same report for the 80 mm receipt printer."
+              },
+              "response": []
+            },
+            {
+              "name": "Products report as a receipt (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/pos/reports/products/receipt?orderType=takeaway&groupModuleId={{groupModuleId}}&financialAccountId={{cashAccountId}}&branchId={{branchId}}&cashPointId={{cashPointId}}&cashierManId={{cashierManId}}&shiftId={{shiftId}}&lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "pos",
+                    "reports",
+                    "products",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "from",
+                      "value": "2026-12-01",
+                      "description": "A day, or a day with time: 2026-12-01T14:00. Default: today",
+                      "disabled": true
+                    },
+                    {
+                      "key": "to",
+                      "value": "2026-12-31",
+                      "disabled": true
+                    },
+                    {
+                      "key": "orderType",
+                      "value": "takeaway",
+                      "description": "takeaway | delivery | dine_in",
+                      "disabled": false
+                    },
+                    {
+                      "key": "groupModuleId",
+                      "value": "{{groupModuleId}}",
+                      "description": "Platform",
+                      "disabled": false
+                    },
+                    {
+                      "key": "financialAccountId",
+                      "value": "{{cashAccountId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "branchId",
+                      "value": "{{branchId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "cashPointId",
+                      "value": "{{cashPointId}}",
+                      "description": "POS id",
+                      "disabled": false
+                    },
+                    {
+                      "key": "cashierManId",
+                      "value": "{{cashierManId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "shiftId",
+                      "value": "{{shiftId}}",
+                      "description": "",
+                      "disabled": false
+                    },
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "The same report for the 80 mm receipt printer."
+              },
+              "response": []
             }
           ]
         }
@@ -4526,6 +4775,7 @@
                       "    const data = pm.response.json().data;",
                       "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
                       "    save(\"sessionId\", data?.data?.session?.id);",
+                      "    save(\"cashierShiftId\", data?.data?.cashierShiftId);",
                       "}"
                     ]
                   }
@@ -4580,6 +4830,35 @@
                   ]
                 },
                 "description": "The Continue answer to the shift.ended socket event. Refused with SHIFT_TIME_NOT_ENDED before the end time."
+              },
+              "response": []
+            },
+            {
+              "name": "My shift report (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/shifts/{{cashierShiftId}}/receipt?lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "shifts",
+                    "{{cashierShiftId}}",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "The shift report in the receipt design. Works before and after closing."
               },
               "response": []
             },
@@ -4693,6 +4972,35 @@
                     "summary"
                   ]
                 }
+              },
+              "response": []
+            },
+            {
+              "name": "Session report (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/sessions/{{sessionId}}/receipt?lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "sessions",
+                    "{{sessionId}}",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "X report while the session is open, Z report after it closes."
               },
               "response": []
             },
@@ -7058,6 +7366,47 @@
                 "description": "All cashiers of the branch, with a slip to print. The cashier needs pos.reports.view in roles."
               },
               "response": []
+            },
+            {
+              "name": "Day report (PDF)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/pos/reports/day/receipt?date=2026-12-23&shiftId={{shiftId}}&lang=ar",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "pos",
+                    "reports",
+                    "day",
+                    "receipt"
+                  ],
+                  "query": [
+                    {
+                      "key": "date",
+                      "value": "2026-12-23",
+                      "description": "Default: today",
+                      "disabled": false
+                    },
+                    {
+                      "key": "shiftId",
+                      "value": "{{shiftId}}",
+                      "description": "Only this shift",
+                      "disabled": false
+                    },
+                    {
+                      "key": "lang",
+                      "value": "ar",
+                      "description": "ar | en",
+                      "disabled": false
+                    }
+                  ]
+                },
+                "description": "The day report in the receipt design."
+              },
+              "response": []
             }
           ]
         }
@@ -7207,6 +7556,11 @@
     },
     {
       "key": "sessionId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "cashierShiftId",
       "value": "",
       "type": "string"
     },

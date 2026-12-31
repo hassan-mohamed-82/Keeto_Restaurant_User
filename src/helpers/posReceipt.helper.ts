@@ -1,7 +1,7 @@
 import type { Response } from "express";
 import { asc, eq } from "drizzle-orm";
 import { db } from "../models/connection";
-import { branches, cashierMen, posCartItems, restaurants, type PosCart } from "../models/schema";
+import { branches, cashierMen, groupModules, posCartItems, restaurants, type PosCart } from "../models/schema";
 import { NotFound } from "../Errors";
 import { buildOrderReceiptPDF, type OrderReceiptData } from "../services/orderReceiptPdfService";
 import { fromCents } from "./money.helper";
@@ -15,7 +15,7 @@ import type { PricedCart, SentLine } from "./posPricing.helper";
  */
 
 type Names = { name: string | null; nameAr?: string | null };
-const texts = (lang: unknown) => {
+export const texts = (lang: unknown) => {
     const isAr = String(lang ?? "").trim().toLowerCase() !== "en";
     const t = (ar: string, en: string) => (isAr ? ar : en);
     return { isAr, t, pick: (n: Names | undefined | null) => (n ? (isAr ? n.nameAr || n.name : n.name || n.nameAr) : null) ?? "" };
@@ -27,14 +27,29 @@ const weightText = (weight: string | null, unit: string | null) => (weight ? ` (
 
 const TYPES: Record<string, [string, string]> = { delivery: ["ديليفري", "Delivery"], takeaway: ["تيك اواي", "Takeaway"], dine_in: ["صاله", "Dine-in"] };
 
-const loadHead = async (restaurantId: string, branchId: string, lang: unknown, orderType: string, at: Date) => {
-    const { t, pick, isAr } = texts(lang);
+export const orderTypeName = (type: string, t: (ar: string, en: string) => string) => (TYPES[type] ? t(...TYPES[type]) : type);
+
+/** branchId null = a report of all branches. */
+export const loadNames = async (restaurantId: string, branchId: string | null, lang: unknown) => {
+    const { t, pick } = texts(lang);
     const [[restaurant], [branch]] = await Promise.all([
         db.select({ name: restaurants.name, nameAr: restaurants.nameAr }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1),
-        db.select({ name: branches.name, nameAr: branches.nameAr }).from(branches).where(eq(branches.id, branchId)).limit(1),
+        branchId ? db.select({ name: branches.name, nameAr: branches.nameAr }).from(branches).where(eq(branches.id, branchId)).limit(1) : Promise.resolve([]),
+    ]);
+    return { restaurantName: pick(restaurant), branchName: branchId ? pick(branch) : t("كل الفروع", "All branches") };
+};
+
+type Source = { restaurantId: string; branchId: string | null; orderType: string | null; groupModuleId: string | null };
+const loadHead = async (from: Source, lang: unknown, at: Date) => {
+    const { t, isAr } = texts(lang);
+    const [names, [platform]] = await Promise.all([
+        loadNames(from.restaurantId, from.branchId, lang),
+        from.groupModuleId
+            ? db.select({ name: groupModules.groupName }).from(groupModules).where(eq(groupModules.id, from.groupModuleId)).limit(1) : Promise.resolve([]),
     ]);
     return {
-        isAr, restaurantName: pick(restaurant), branchName: pick(branch), orderType: TYPES[orderType] ? t(...TYPES[orderType]) : orderType,
+        // "Takeaway - Talabat" when a platform sent the order
+        isAr, ...names, orderType: [orderTypeName(String(from.orderType), t), platform?.name].filter(Boolean).join(" - "),
         date: new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(at),
         time: at.toLocaleTimeString("en-US", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }),
     };
@@ -50,7 +65,7 @@ const readAddress = (a: Record<string, any> | null, lang: unknown): OrderReceipt
 export const orderReceipt = async (order: OrderRow, lang: unknown, checkId?: string): Promise<OrderReceiptData> => {
     const { t, pick, isAr } = texts(lang);
     const [head, view, { items: rows }, [cashier]] = await Promise.all([
-        loadHead(order.restaurantId, order.branchId!, lang, String(order.orderType), order.createdAt ?? new Date()),
+        loadHead(order, lang, order.createdAt ?? new Date()),
         presentOrder(db, order, isAr ? "ar" : "en"),
         loadOrderParts(db, [order.id]),
         order.cashierManId ? db.select({ name: cashierMen.name }).from(cashierMen).where(eq(cashierMen.id, order.cashierManId)).limit(1) : Promise.resolve([]),
@@ -130,7 +145,7 @@ export const cartReceipt = async (cart: PosCart, priced: PricedCart, view: CartV
     const { t, pick } = texts(lang);
     const cents = (value: number) => num(fromCents(value));
     return {
-        ...(await loadHead(cart.restaurantId, cart.branchId, lang, cart.orderType, new Date())),
+        ...(await loadHead(cart, lang, new Date())),
         orderNumber: String(cart.dailyOrderNumber ?? view.label ?? "-"),
         notice: t("غير مدفوع", "NOT PAID"),
         customerName: view.customer?.name ?? view.holdLabel ?? "", customerPhone: view.customer?.phone ?? "", paymentName: "",
@@ -175,7 +190,7 @@ export const orderKitchenReceipt = async (order: OrderRow, q: KitchenQuery): Pro
     const { lang } = q;
     const { t, pick, isAr } = texts(lang);
     const [head, view, { items: rows }] = await Promise.all([
-        loadHead(order.restaurantId, order.branchId!, lang, String(order.orderType), new Date()),
+        loadHead(order, lang, new Date()),
         presentOrder(db, order, isAr ? "ar" : "en"),
         loadOrderParts(db, [order.id]),
     ]);
@@ -208,7 +223,7 @@ export const orderKitchenReceipt = async (order: OrderRow, q: KitchenQuery): Pro
 export const cartKitchenReceipt = async (cart: PosCart, label: string | null, q: KitchenQuery): Promise<OrderReceiptData> => {
     const { pick } = texts(q.lang);
     const [head, rows] = await Promise.all([
-        loadHead(cart.restaurantId, cart.branchId, q.lang, cart.orderType, new Date()),
+        loadHead(cart, q.lang, new Date()),
         db.select().from(posCartItems).where(eq(posCartItems.cartId, cart.id)).orderBy(asc(posCartItems.sort), asc(posCartItems.createdAt)),
     ]);
     const voids = readVoids(q.void);

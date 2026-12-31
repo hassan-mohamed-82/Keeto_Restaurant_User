@@ -79,11 +79,11 @@ create cart → (print check) → checkout + pay → kitchen → ready → compl
 
 **Changing a cart that is in the kitchen?** New items can be added and sent as another round. A sent item can only be removed or reduced, with `voidReason` and the permission `pos.order.void`. Cancelling the whole cart needs a reason and `pos.order.cancel`.
 
-**The printed paper?** Every item in `printJobs` has a `pdfUrl`: the receipt, the check and the kitchen ticket as a PDF for an 80 mm printer, in the design of the admin receipt. Kitchen tickets have no prices. It is Arabic unless `lang=en` is added. Call it with the cashier token. The app sends it to the printer itself, using the `printers` list from `/bootstrap`. `printerId` is already the right one when the admin gave each printer a `role`: `kitchen` or `receipt`.
+**The printed paper?** Every item in `printJobs` has a `pdfUrl`: the receipt, the check, the kitchen ticket and the reports as a PDF for an 80 mm printer, in the design of the admin receipt. Kitchen tickets have no prices. It is Arabic unless `lang=en` is added. Call it with the cashier token. The app sends it to the printer itself, using the `printers` list from `/bootstrap`. `printerId` is already the right one when the admin gave each printer a `role`: `kitchen` or `receipt`.
 
 ## 5. Takeaway from a platform (Talabat)
 
-Same as takeaway, with two differences:
+Same as takeaway. Every paper shows the platform next to the type, like **TAKEAWAY - Talabat**. Two differences:
 
 1. `POST /carts` includes `groupModuleId`, so products and variations use the platform price.
 2. If the platform has `due` on, `POST /carts/:id/checkout` has no payments. The order is saved as `due`, and the admin sees it in `GET /group-modules/:id/due`.
@@ -161,9 +161,9 @@ The notice is the socket event `shift.ended`, sent once to that cashier. The sam
 | 4 | `POST /auth/logout` | Logs out. It also closes the shift if it is still open |
 | 5 | `GET /reports/day` | The whole day for all cashiers of the branch. Needs `pos.reports.view` |
 
-Steps 1 to 3 and 5 also return a slip to print in `printJobs`.
+Steps 1 to 5 also return a report to print in `printJobs`, with a `pdfUrl` in the receipt design. After logout, download it before deleting the token.
 
-**The admin** sees the same business in `/api/restaurant/pos/reports`: `/daily` (sales and money for each day), `/shifts` (each shift with its accounts, cashiers and drawers) and `/products` (what was sold). All take a day or a time range, the order type, the platform and the financial account.
+**The admin** sees the same business in `/api/restaurant/pos/reports`: `/daily` (sales and money for each day), `/shifts` (each shift with its accounts, cashiers and drawers) and `/products` (what was sold). All take a day or a time range, the order type, the platform and the financial account. Add `/receipt` to any of them (`/daily/receipt`) to get it as a PDF for the receipt printer.
 
 **Closing a session and closing the shift are different.** Closing a session counts one drawer. Closing the shift adds up all its sessions. It is refused while a session is still open.
 

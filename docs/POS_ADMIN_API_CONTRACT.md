@@ -192,6 +192,7 @@ The admin draws each hall once, and the cashier sees the same drawing on the POS
 | GET `/pos/reports/daily` | Sales, money by financial account and order types, for the period and for each day |
 | GET `/pos/reports/shifts` | Every shift with its sales, financial accounts, cashiers, drawers and cash difference |
 | GET `/pos/reports/products` | Quantity and sales of each product |
+| GET `/pos/reports/daily/receipt`, `/shifts/receipt`, `/products/receipt` | The same reports as a PDF for the 80 mm receipt printer. Same filters, and `lang` |
 | GET `/report/pos` | POS sales and cash differences by branch, POS, cashier, day, order type, platform and account. Filters: `startDate`, `endDate`, `branchId`, `cashierId` (POS), `cashierManId`, `shiftId`. Default: today |
 
 Orders are read only here: the cashier changes them on the POS. The keys and filters of each one are in Part 3.
@@ -673,6 +674,12 @@ Response:
   ]
 }
 ```
+
+**GET `/restaurant/pos/reports/daily/receipt`**: Daily report as a receipt (PDF). The answer is a PDF file for an 80 mm printer, in the design of the order receipt. Takes the same filters as the report, and prints their names. lang is ar (default) or en. With more than one day, it ends with one line for each day.
+
+**GET `/restaurant/pos/reports/shifts/receipt`**: Shifts report as a receipt (PDF). The answer is a PDF file for an 80 mm printer, in the design of the order receipt. Takes the same filters as the report, and prints their names. lang is ar (default) or en. Each shift with its accounts, cashiers and drawers. Prints up to 100 shifts unless limit is sent. To print one shift, send shiftId with its day in from and to.
+
+**GET `/restaurant/pos/reports/products/receipt`**: Products report as a receipt (PDF). The answer is a PDF file for an 80 mm printer, in the design of the order receipt. Takes the same filters as the report, and prints their names. lang is ar (default) or en. Also takes categoryId, search and sortBy. Prints up to 500 products unless limit is sent.
 
 #### Cash Report
 

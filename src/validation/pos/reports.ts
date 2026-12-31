@@ -7,7 +7,9 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").refine((d)
 }, "This date doesn't exist");
 const id = z.string().max(36);
 
+export const reportReceiptQuerySchema = z.object({ lang: z.enum(["ar", "en"]).optional() });
 export const dayReportQuerySchema = z.object({ date: day.optional(), shiftId: id.optional() });
+export const dayReceiptQuerySchema = dayReportQuerySchema.extend(reportReceiptQuerySchema.shape);
 export const posReportQuerySchema = z.object({
     startDate: day.optional(), endDate: day.optional(), branchId: id.optional(), cashierId: id.optional(), cashierManId: id.optional(), shiftId: id.optional(),
 });

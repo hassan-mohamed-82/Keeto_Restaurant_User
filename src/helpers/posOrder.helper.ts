@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../models/connection";
 import {
-    branches, captainOrders, cashierFinancialAccounts, cashiers, deliveryMen, discounts, FinancialAccounts, food, halls, hallTables, orderChecks,
+    branches, captainOrders, cashierFinancialAccounts, cashiers, deliveryMen, discounts, FinancialAccounts, food, halls, groupModules, hallTables, orderChecks,
     orderItems, orderPayments, orderRefunds, orders, posOrderDetails, posSessions, printers, restaurants, users, type CheckItem, type PosSession,
 } from "../models/schema";
 import { BadRequest, ConflictError, NotFound } from "../Errors";
@@ -257,8 +257,15 @@ export const loadMergedTables = async (conn: Db, orderIds: string[]) => {
 export const tableLabel = (dineIn: { table: { number: string } | null; mergedTables: { number: string }[] } | null) =>
     [dineIn?.table, ...(dineIn?.mergedTables ?? [])].flatMap((t) => (t ? [t.number] : [])).join(" + ");
 
+/** Talabat and the like. null = the restaurant's own order. */
+const platformName = async (conn: Db, groupModuleId: string | null) => {
+    if (!groupModuleId) return null;
+    const [row] = await conn.select({ name: groupModules.groupName }).from(groupModules).where(eq(groupModules.id, groupModuleId)).limit(1);
+    return row?.name ?? null;
+};
+
 export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) => {
-    const [parts, [customer], [driver], [table], [captain], checks, merged] = await Promise.all([
+    const [parts, [customer], [driver], [table], [captain], checks, merged, groupModuleName] = await Promise.all([
         loadOrderParts(conn, [order.id]),
         order.userId
             ? conn.select({ id: users.id, name: users.name, phone: users.phone }).from(users).where(eq(users.id, order.userId)).limit(1)
@@ -278,6 +285,7 @@ export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) =>
             ? conn.select().from(orderChecks).where(eq(orderChecks.orderId, order.id)).orderBy(asc(orderChecks.number))
             : Promise.resolve([]),
         order.posStatus && order.orderType === "dine_in" ? loadMergedTables(conn, [order.id]) : Promise.resolve([]),
+        platformName(conn, order.groupModuleId),
     ]);
     const total = priceToCents(order.totalAmount);
     const paid = order.posStatus
@@ -295,6 +303,7 @@ export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) =>
         sessionId: order.posSessionId,
         cashierManId: order.cashierManId,
         groupModuleId: order.groupModuleId,
+        groupModuleName,
         customer: customer ?? null,
         delivery: order.orderType === "delivery" ? {
             addressId: order.addressId,
@@ -421,12 +430,19 @@ const kitchenPdf = (path: string, what: KitchenPaper | { all: "kitchen" | "void"
 /** The same paper as a PDF in the design of the admin receipt. */
 const orderPdf = (orderId: string, checkId?: string) => `/api/pos/orders/${orderId}/receipt${checkId ? `?checkId=${checkId}` : ""}`;
 
-export const buildCheckJob = async (conn: Db, cart: { id: string; restaurantId: string; branchId: string; label: string | null }, items: PrintItem[], totals: Totals) => {
+/** "TAKEAWAY", or "TAKEAWAY - Talabat" when a platform sent the order. */
+const typeText = (orderType: string | null, platform: string | null) =>
+    [String(orderType).toUpperCase().replace("_", " "), platform].filter(Boolean).join(" - ");
+
+type PrintedCart = { id: string; restaurantId: string; branchId: string; orderType: string; groupModuleId: string | null; label: string | null };
+
+export const buildCheckJob = async (conn: Db, cart: PrintedCart, items: PrintItem[], totals: Totals) => {
     const { title, printerFor } = await printHeader(conn, cart.restaurantId, cart.branchId);
     return {
         printerId: printerFor("receipt"), type: "check" as const, copies: 1, pdfUrl: `/api/pos/carts/${cart.id}/receipt`,
         lines: [
-            ...title, { text: `CHECK${cart.label ? ` ${cart.label}` : ""} - NOT PAID`, bold: true },
+            ...title, { text: typeText(cart.orderType, await platformName(conn, cart.groupModuleId)), bold: true },
+            { text: `CHECK${cart.label ? ` ${cart.label}` : ""} - NOT PAID`, bold: true },
             ...items.flatMap((i) => itemLines(i, true)), ...totalLines(totals),
         ],
     };
@@ -434,7 +450,7 @@ export const buildCheckJob = async (conn: Db, cart: { id: string; restaurantId: 
 
 /** The kitchen paper of a cart that is not paid yet. The order will have the same number. */
 export const buildCartKitchenJob = async (
-    conn: Db, cart: { id: string; restaurantId: string; branchId: string; orderType: string; dailyOrderNumber: number | null; label: string | null; holdLabel: string | null },
+    conn: Db, cart: PrintedCart & { dailyOrderNumber: number | null; holdLabel: string | null },
     items: PrintItem[], what: KitchenPaper,
 ) => {
     const { printerFor } = await printHeader(conn, cart.restaurantId, cart.branchId);
@@ -445,7 +461,7 @@ export const buildCartKitchenJob = async (
         pdfUrl: kitchenPdf(`carts/${cart.id}`, what),
         lines: [
             ...(isVoid ? [{ text: "VOID", bold: true, size: 2 }] : []),
-            { text: `#${cart.dailyOrderNumber}  ${cart.orderType.toUpperCase().replace("_", " ")}`, bold: true, size: 2 },
+            { text: `#${cart.dailyOrderNumber}  ${typeText(cart.orderType, await platformName(conn, cart.groupModuleId))}`, bold: true, size: 2 },
             ...(name ? [{ text: name, bold: true }] : []),
             { text: isVoid ? what.reason : `Round ${what.round}` }, ...items.flatMap((i) => itemLines(i, false)),
         ] as PrintLine[],
@@ -453,7 +469,7 @@ export const buildCartKitchenJob = async (
 };
 
 const orderHead = (order: OrderRow, view: PresentedOrder): PrintLine[] => [
-    { text: `#${order.dailyOrderNumber ?? order.orderNumber}  ${String(order.orderType).toUpperCase().replace("_", " ")}`, bold: true, size: 2 },
+    { text: `#${order.dailyOrderNumber ?? order.orderNumber}  ${typeText(order.orderType, view.groupModuleName)}`, bold: true, size: 2 },
     ...(view.dineIn ? [{
         text: [tableLabel(view.dineIn) && `Table ${tableLabel(view.dineIn)}`, view.dineIn.guests && `Guests ${view.dineIn.guests}`, view.dineIn.captain?.name]
             .filter(Boolean).join("  "),

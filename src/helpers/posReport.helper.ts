@@ -10,7 +10,6 @@ import {
 import { BadRequest } from "../Errors";
 import { getDailyOrderResetStart } from "./getNextDailyOrderNumber";
 import { cashDifference, fromCents, toCents, type DifferenceType } from "./money.helper";
-import { printHeader, type PrintLine } from "./posOrder.helper";
 import { sessionNumber } from "./posSession.helper";
 import { posDetailsJoin } from "./posOrderDetails.helper";
 
@@ -240,74 +239,4 @@ export const groupSessions = <T extends object>(sessions: ReportSession[], key: 
     const map = new Map<string, ReportSession[]>();
     for (const s of sessions) map.set(key(s), [...(map.get(key(s)) ?? []), s]);
     return [...map.values()].map((list) => ({ ...head(list[0]), ...sumSessions(list) }));
-};
-
-const row = (label: string, value: string | number): PrintLine => ({ text: `${label}  ${value}` });
-const DIFFERENCE_NAMES: Record<DifferenceType, string> = { over: "Cash over", shortage: "Cash shortage", balanced: "Cash difference" };
-/** "Cash shortage  15.00" */
-const differenceText = (d: { cashDifference: string | null; cashDifferenceType: DifferenceType | null }) =>
-    `${DIFFERENCE_NAMES[d.cashDifferenceType ?? "balanced"]}  ${d.cashDifference ?? "-"}`;
-const heading = (text: string): PrintLine => ({ text, bold: true });
-const at = (d: Date) => dayjs(d).tz(TIMEZONE).format("YYYY-MM-DD HH:mm");
-const TYPE_NAMES: Record<string, string> = { takeaway: "Takeaway", delivery: "Delivery", dine_in: "Dine in" };
-
-const salesLines = (t: PosReport["totals"]): PrintLine[] => [
-    heading("SALES"), row("Orders", t.sales.count), row("Total", t.sales.gross),
-    ...(toCents(t.sales.refunded) ? [row("Refunded", `-${t.sales.refunded}`)] : []),
-    { text: `Net  ${t.sales.net}`, bold: true, size: 2 },
-    ...(toCents(t.sales.tax) ? [row("Tax", t.sales.tax)] : []),
-    ...(toCents(t.sales.discounts) ? [row("Coupons", t.sales.discounts)] : []),
-    ...(toCents(t.sales.deliveryFees) ? [row("Delivery fees", t.sales.deliveryFees)] : []),
-    ...t.byOrderType.map((o) => row(`${TYPE_NAMES[o.orderType]} (${o.count})`, o.net)),
-    ...t.byPlatform.map((p) => row(`${p.name} (${p.count})`, p.net)),
-    heading("PAYMENTS"), ...t.byFinancialAccount.map((a) => row(a.name, a.net)),
-    ...(toCents(t.sales.platformDue) ? [row("Owed by platforms", t.sales.platformDue)] : []),
-    ...(t.uncollectedDelivery.orders ? [row(`With drivers (${t.uncollectedDelivery.orders})`, t.uncollectedDelivery.amount)] : []),
-    ...(t.openTables.count ? [row(`Open tables (${t.openTables.count})`, t.openTables.amount)] : []),
-    ...(t.voids.count ? [row(`Voids (${t.voids.count})`, t.voids.amount)] : []),
-    ...(t.cancelled.count ? [row(`Cancelled (${t.cancelled.count})`, t.cancelled.amount)] : []),
-];
-
-const slip = async (restaurantId: string, branchId: string, type: "session_report" | "shift_report" | "z_report", lines: PrintLine[]) => {
-    const { title, printerFor } = await printHeader(db, restaurantId, branchId);
-    return { printerId: printerFor("receipt"), type, copies: 1, lines: [...title, ...lines, row("Printed", at(new Date()))] };
-};
-
-/** X report while the session is open, Z report after it closes. */
-export const buildSessionSlip = async (
-    restaurantId: string, s: ReportSession, totals: PosReport["totals"],
-    cash: { opening: string; cashSales: string; deliveryCashCollected: string; cashIn: string; cashOut: string; refunds: string; other: string; expected: string | null }
-) => slip(restaurantId, s.branchId, "session_report", [
-    { text: `${s.status === "open" ? "X" : "Z"} REPORT  ${s.number}`, bold: true, size: 2 },
-    { text: `${s.cashPointName}  ${s.cashierName}` }, row("Opened", at(s.openedAt)), ...(s.closedAt ? [row("Closed", at(s.closedAt))] : []),
-    ...salesLines(totals),
-    heading("CASH DRAWER"), row("Opening", cash.opening), row("Cash sales", cash.cashSales),
-    ...(toCents(cash.deliveryCashCollected) ? [row("From drivers", cash.deliveryCashCollected)] : []),
-    ...(toCents(cash.cashIn) ? [row("Cash in", cash.cashIn)] : []), ...(toCents(cash.cashOut) ? [row("Cash out", `-${cash.cashOut}`)] : []),
-    ...(toCents(cash.refunds) ? [row("Refunds", `-${cash.refunds}`)] : []), ...(toCents(cash.other) ? [row("Other", cash.other)] : []),
-    row("Expected", cash.expected ?? "0.00"),
-    ...(s.countedCash !== null ? [row("Counted", s.countedCash), { text: differenceText(s), bold: true, size: 2 }] : []),
-]);
-
-const cashierLines = (rows: { name: string; expectedCash: string; countedCash: string | null; cashDifference: string; cashDifferenceType: DifferenceType | null; sales: string }[]) =>
-    rows.flatMap((c) => [heading(c.name), row("Sales", c.sales), row("Expected cash", c.expectedCash), row("Counted", c.countedCash ?? "-"), { text: differenceText(c) }]);
-
-export const buildDaySlip = async (
-    restaurantId: string, branchId: string, date: string, totals: PosReport["totals"], openSessions: number,
-    byCashier: Parameters<typeof cashierLines>[0], total: Parameters<typeof differenceText>[0]
-) => slip(restaurantId, branchId, "z_report", [
-    { text: `Z REPORT  ${date}`, bold: true, size: 2 }, ...(openSessions ? [heading(`NOT FINAL - ${openSessions} open sessions`)] : []),
-    ...salesLines(totals), heading("CASHIERS"), ...cashierLines(byCashier), { text: differenceText(total), bold: true, size: 2 },
-]);
-
-/** What a cashier sold in the shift they just closed. */
-export const buildShiftReport = async (restaurantId: string, branchId: string, cashierShiftId: string) => {
-    const { sessions, totals } = await buildPosReport(eq(posSessions.cashierShiftId, cashierShiftId));
-    const sum = sumSessions(sessions);
-    const printJobs = [await slip(restaurantId, branchId, "shift_report", [
-        { text: "SHIFT REPORT", bold: true, size: 2 }, { text: [sessions[0]?.shiftName, sessions[0]?.cashierName].filter(Boolean).join("  ") },
-        ...salesLines(totals), ...sessions.flatMap((s) => [heading(`${s.number}  ${s.cashPointName}`), row("Expected cash", s.expectedCash), row("Counted", s.countedCash ?? "-"), { text: differenceText(s) }]),
-        { text: differenceText(sum), bold: true, size: 2 },
-    ])];
-    return { ...totals, printJobs };
 };
