@@ -134,7 +134,7 @@ const presentCart = async (cart: PosCart, rows: PosCartItem[], priced: PricedCar
         }),
         subtotal: fromCents(priced.subtotal),
         discountAmount: fromCents(priced.discount),
-        serviceCharge: "0.00",
+        serviceCharge: fromCents(priced.serviceCharge),
         deliveryFee: fromCents(priced.deliveryFee),
         taxAmount: fromCents(priced.tax),
         includedTaxAmount: fromCents(priced.includedTax),
@@ -452,7 +452,7 @@ export const printCheck = async (req: Request, res: Response) => {
 
     const job = await buildCheckJob(db, { ...cart, label: cartLabel(cart.holdNumber) }, printItems(priced.lines, lang), {
         subtotal: fromCents(priced.subtotal), discountAmount: fromCents(priced.discount),
-        taxAmount: fromCents(priced.tax), deliveryFee: fromCents(priced.deliveryFee), totalAmount: fromCents(priced.total),
+        serviceCharge: fromCents(priced.serviceCharge), taxAmount: fromCents(priced.tax), deliveryFee: fromCents(priced.deliveryFee), totalAmount: fromCents(priced.total),
     });
     return SuccessResponse(res, { message: "Check ready to print", data: { printJobs: [job] } });
 };
@@ -604,6 +604,7 @@ export const checkoutCart = async (req: Request, res: Response) => {
         }, {
             posStatus: kitchen ?? locked.orderStatus ?? "preparing", posPaymentStatus: isDue ? "due" : onDelivery ? "unpaid" : "paid",
             posSessionId: session.id, cashierManId: cashier.id, groupModuleId: platform?.id ?? null, isPlatformDue: isDue, posRequestHash: hash,
+            serviceCharge: fromCents(priced.serviceCharge),
         });
         if (priced.coupon && customer) {
             await tx.insert(couponUsages).values({

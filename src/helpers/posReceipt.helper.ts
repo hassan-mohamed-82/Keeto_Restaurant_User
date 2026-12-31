@@ -92,7 +92,7 @@ export const orderReceipt = async (order: OrderRow, lang: unknown, checkId?: str
     });
 
     const total = check ? num(check.total) : num(view.totalAmount);
-    // جزء بالأصناف: نصيبه من الخصم بنسبة أصنافه، والباقي ضريبة، فيطابق المجموع إجمالي الجزء
+    // جزء بالأصناف: نصيبه من الخصم بنسبة أصنافه، والباقي خدمة وضريبة، فيطابق المجموع إجمالي الجزء
     const subtotal = check?.items ? items.reduce((sum, i) => sum + i.total, 0) : num(view.subtotal);
     const discount = check?.items ? num(((num(view.discountAmount) * subtotal) / (num(view.subtotal) || 1)).toFixed(2)) : num(view.discountAmount);
 
@@ -104,6 +104,10 @@ export const orderReceipt = async (order: OrderRow, lang: unknown, checkId?: str
         : paid ? "" : view.delivery ? t("الدفع عند الاستلام", "Cash on Delivery") : t("غير مدفوع", "NOT PAID");
     const money = (value: string | number) => num(String(value)).toFixed(2);
     const address = view.delivery?.address ?? null;
+    // جزء بالأصناف: نصيبه من الخدمة بنسبة أصنافه، والباقي ضريبة
+    const extras = total - subtotal + discount;
+    const service = !check?.items ? num(view.serviceCharge) : !num(view.taxAmount) ? extras
+        : num(view.subtotal) ? Math.min(extras, Math.round((num(view.serviceCharge) * subtotal * 100) / num(view.subtotal)) / 100) : 0;
     return {
         ...head,
         orderNumber: String(order.dailyOrderNumber ?? order.orderNumber),
@@ -120,9 +124,9 @@ export const orderReceipt = async (order: OrderRow, lang: unknown, checkId?: str
         address: view.delivery ? readAddress(address, lang) : null,
         items,
         subtotal, discount,
-        tax: check?.items ? orNull((total - subtotal + discount).toFixed(2)) : orNull(view.taxAmount),
+        tax: orNull((check?.items ? extras - service : num(view.taxAmount)).toFixed(2)),
         deliveryFee: orNull(view.deliveryFee),
-        serviceFee: null,
+        serviceFee: orNull(service.toFixed(2)),
         total,
         totalLabel: check && t("إجمالي الجزء", "This check"),
         payments: [
@@ -160,7 +164,7 @@ export const cartReceipt = async (cart: PosCart, priced: PricedCart, view: CartV
             note: [...l.noteItems.map(pick), l.input.note].filter(Boolean).join(", ") || null,
         })),
         subtotal: cents(priced.subtotal), discount: cents(priced.discount), tax: cents(priced.tax) || null,
-        deliveryFee: cents(priced.deliveryFee) || null, serviceFee: null, total: cents(priced.total),
+        deliveryFee: cents(priced.deliveryFee) || null, serviceFee: cents(priced.serviceCharge) || null, total: cents(priced.total),
     };
 };
 

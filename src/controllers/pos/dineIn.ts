@@ -82,7 +82,7 @@ export const getTables = async (req: Request, res: Response) => {
 
 const view = async (req: Request, order: OrderRow) => presentOrder(db, order, extractLang(req));
 const totalsOf = (o: OrderRow) => ({
-    subtotal: o.subtotal, discountAmount: o.discountAmount ?? "0.00", taxAmount: o.taxAmount, includedTaxAmount: o.includedTaxAmount, totalAmount: o.totalAmount,
+    subtotal: o.subtotal, discountAmount: o.discountAmount ?? "0.00", serviceCharge: o.serviceCharge ?? "0.00", taxAmount: o.taxAmount, includedTaxAmount: o.includedTaxAmount, totalAmount: o.totalAmount,
 });
 
 // POST /orders  { tableId, guests, captainId?, customerId?, note?, items? }
@@ -134,6 +134,7 @@ export const openTable = async (req: Request, res: Response) => {
         }, {
             posStatus: "open", posPaymentStatus: "unpaid", posSessionId: session.id, cashierManId: cashier.id,
             tableId, captainId: captain?.id ?? null, guests, posDiscountIds: priced.discountIds, posRequestHash: hash,
+            serviceCharge: fromCents(priced.serviceCharge),
         });
         await insertOrderItems(tx, orderId, priced.lines);
         await countDiscountUse(tx, priced.discountIds);

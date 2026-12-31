@@ -389,7 +389,7 @@ export const presentOrder = async (conn: Db, order: OrderRow, lang: Language) =>
         couponCode: order.couponCode,
         subtotal: order.subtotal,
         discountAmount: order.discountAmount ?? "0.00",
-        serviceCharge: "0.00",
+        serviceCharge: order.serviceCharge ?? "0.00",
         deliveryFee: order.deliveryFee ?? "0.00",
         taxAmount: order.taxAmount,
         includedTaxAmount: order.includedTaxAmount,
@@ -428,10 +428,11 @@ const itemLines = (item: PrintItem, withPrice: boolean): PrintLine[] => [
     ...(item.note ? [{ text: `  - ${item.note}` }] : []),
 ];
 
-type Totals = { subtotal: string; discountAmount: string; taxAmount: string; deliveryFee: string; totalAmount: string };
+type Totals = { subtotal: string; discountAmount: string; serviceCharge: string; taxAmount: string; deliveryFee: string; totalAmount: string };
 const totalLines = (t: Totals): PrintLine[] => [
     { text: `Subtotal  ${t.subtotal}` },
     ...(priceToCents(t.discountAmount) ? [{ text: `Discount  -${t.discountAmount}` }] : []),
+    ...(priceToCents(t.serviceCharge) ? [{ text: `Service  ${t.serviceCharge}` }] : []),
     ...(priceToCents(t.taxAmount) ? [{ text: `Tax  ${t.taxAmount}` }] : []),
     ...(priceToCents(t.deliveryFee) ? [{ text: `Delivery  ${t.deliveryFee}` }] : []),
     { text: `Total  ${t.totalAmount}`, bold: true, size: 2 },

@@ -65,7 +65,7 @@ export const orderFilter = (scope: PosReportScope, q: PosReportFilters, range?: 
 type Bucket = { count: number; cents: number };
 type Sales = { orders: number; sales: number; refunds: number };
 type Figures = Sales & {
-    discounts: number; tax: number; includedTax: number; deliveryFees: number;
+    discounts: number; tax: number; includedTax: number; serviceCharges: number; deliveryFees: number;
     types: Map<string, Sales>; platforms: Map<string, Sales & { name: string | null }>;
     accounts: Map<string, { name: string; type: string | null; received: number; refunded: number }>;
     platformDue: Bucket; withDrivers: Bucket; open: Bucket; cancelled: Bucket;
@@ -73,7 +73,7 @@ type Figures = Sales & {
 
 const bucket = (): Bucket => ({ count: 0, cents: 0 });
 const newFigures = (): Figures => ({
-    orders: 0, sales: 0, refunds: 0, discounts: 0, tax: 0, includedTax: 0, deliveryFees: 0,
+    orders: 0, sales: 0, refunds: 0, discounts: 0, tax: 0, includedTax: 0, serviceCharges: 0, deliveryFees: 0,
     types: new Map(), platforms: new Map(), accounts: new Map(),
     platformDue: bucket(), withDrivers: bucket(), open: bucket(), cancelled: bucket(),
 });
@@ -107,7 +107,7 @@ const collect = async ({ where, filters: q, range, key, targets }: Source) => {
             key: orderKey, orderType: orders.orderType, status: posOrderDetails.posStatus, paymentStatus: posOrderDetails.posPaymentStatus,
             isDue: posOrderDetails.isPlatformDue, platformId: posOrderDetails.groupModuleId, platformName: groupModules.groupName,
             n, total: total(orders.totalAmount), discount: total(orders.discountAmount), tax: total(orders.taxAmount),
-            includedTax: total(orders.includedTaxAmount), delivery: total(orders.deliveryFee),
+            includedTax: total(orders.includedTaxAmount), delivery: total(orders.deliveryFee), service: total(posOrderDetails.serviceCharge),
         }).from(orders)
             .innerJoin(posOrderDetails, posDetailsJoin).innerJoin(posSessions, eq(posSessions.id, posOrderDetails.posSessionId))
             .innerJoin(cashierShifts, eq(cashierShifts.id, posSessions.cashierShiftId)).leftJoin(groupModules, eq(groupModules.id, posOrderDetails.groupModuleId))
@@ -152,6 +152,7 @@ const collect = async ({ where, filters: q, range, key, targets }: Source) => {
         f.discounts += toCents(r.discount);
         f.tax += toCents(r.tax);
         f.includedTax += toCents(r.includedTax);
+        f.serviceCharges += toCents(r.service);
         f.deliveryFees += toCents(r.delivery);
         if (r.isDue) addTo(f.platformDue, count, cents);
         if (r.orderType === "delivery" && r.paymentStatus === "unpaid") addTo(f.withDrivers, count, cents);
@@ -176,7 +177,7 @@ const presentFigures = (f: Figures = newFigures()) => {
     const accounts = [...f.accounts].sort(([, a], [, b]) => b.received - a.received || a.name.localeCompare(b.name));
     return {
         ...presentSales(f),
-        discounts: fromCents(f.discounts), tax: fromCents(f.tax), includedTax: fromCents(f.includedTax), deliveryFees: fromCents(f.deliveryFees),
+        discounts: fromCents(f.discounts), tax: fromCents(f.tax), includedTax: fromCents(f.includedTax), serviceCharges: fromCents(f.serviceCharges), deliveryFees: fromCents(f.deliveryFees),
         orderTypes: ["takeaway", "delivery", "dine_in"].filter((t) => f.types.has(t)).map((orderType) => ({ orderType, ...presentSales(f.types.get(orderType)!) })),
         platforms: [...f.platforms].map(([id, p]) => ({ id, name: p.name, ...presentSales(p) })),
         moneyReceived: fromCents(accounts.reduce((t, [, a]) => t + a.received - a.refunded, 0)),

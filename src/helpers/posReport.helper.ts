@@ -76,7 +76,7 @@ export const buildPosReport = async (where: SQL | undefined) => {
             sessionId: posSessions.id, orderType: orders.orderType, platformId: posOrderDetails.groupModuleId, platformName: groupModules.groupName,
             status: posOrderDetails.posStatus, paymentStatus: posOrderDetails.posPaymentStatus, isDue: posOrderDetails.isPlatformDue,
             n, total: total(orders.totalAmount), discount: total(orders.discountAmount), tax: total(orders.taxAmount),
-            includedTax: total(orders.includedTaxAmount), delivery: total(orders.deliveryFee),
+            includedTax: total(orders.includedTaxAmount), delivery: total(orders.deliveryFee), service: total(posOrderDetails.serviceCharge),
         }).from(orders)
             .innerJoin(posOrderDetails, posDetailsJoin)
             .innerJoin(posSessions, eq(posSessions.id, posOrderDetails.posSessionId))
@@ -114,7 +114,7 @@ export const buildPosReport = async (where: SQL | undefined) => {
 
     const all = new Map<"all", Sums>(), byType = new Map<string, Sums>(), byPlatform = new Map<string, Sums>(), bySession = new Map<string, Sums>();
     const platforms = new Map<string, { name: string | null; due: number }>();
-    const sums = { discount: 0, tax: 0, includedTax: 0, delivery: 0, due: 0 };
+    const sums = { discount: 0, tax: 0, includedTax: 0, service: 0, delivery: 0, due: 0 };
     const cancelled = { count: 0, cents: 0 }, open = { count: 0, cents: 0 }, withDrivers = { count: 0, cents: 0 };
     const count = (r: { sessionId: string; orderType: string | null; platformId: string | null; platformName: string | null }, part: Partial<Sums>) => {
         add(all, "all", part);
@@ -136,6 +136,7 @@ export const buildPosReport = async (where: SQL | undefined) => {
         sums.discount += toCents(r.discount);
         sums.tax += toCents(r.tax);
         sums.includedTax += toCents(r.includedTax);
+        sums.service += toCents(r.service);
         sums.delivery += toCents(r.delivery);
         if (r.isDue) {
             sums.due += cents;
@@ -175,7 +176,7 @@ export const buildPosReport = async (where: SQL | undefined) => {
         totals: {
             sales: {
                 ...money(all.get("all")), discounts: fromCents(sums.discount), tax: fromCents(sums.tax), includedTax: fromCents(sums.includedTax),
-                deliveryFees: fromCents(sums.delivery), platformDue: fromCents(sums.due),
+                serviceCharges: fromCents(sums.service), deliveryFees: fromCents(sums.delivery), platformDue: fromCents(sums.due),
             },
             byOrderType: ["takeaway", "delivery", "dine_in"].filter((t) => byType.has(t)).map((orderType) => ({ orderType, ...money(byType.get(orderType)) })),
             byPlatform: [...byPlatform].map(([id, s]) => ({ groupModuleId: id, name: platforms.get(id)!.name, ...money(s), due: fromCents(platforms.get(id)!.due) })),

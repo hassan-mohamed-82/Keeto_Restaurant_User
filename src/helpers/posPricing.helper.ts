@@ -7,6 +7,7 @@ import { parseJsonArray } from "./localization.helper";
 import { resolveOptionAddons } from "./optionAddons.helper";
 import { getPosDiscounts, loadPosCatalog, priceToCents, type LocalNames, type PosFood } from "./posCatalog.helper";
 import { hasFreeDelivery } from "./posDelivery.helper";
+import { serviceChargeOf } from "./posServiceCharge.helper";
 import type { ServiceModule } from "./pricing.overrides";
 import { resolveOrderTaxes, type TaxLine } from "./tax.helper";
 import { computeWeightedLineTotal, validateWeightInput } from "./weightPricing.helper";
@@ -57,6 +58,7 @@ export interface PricedCart {
     discount: number;
     tax: number;
     includedTax: number;
+    serviceCharge: number;
     deliveryFee: number;
     /** The fee before a free delivery coupon or offer. */
     fullDeliveryFee: number;
@@ -268,6 +270,7 @@ export const pricePosCart = async (params: {
         items: lines.map((l) => ({ foodId: l.food.id, totalPrice: (l.lineCents * share) / 100 })),
     });
     const tax = priceToCents(taxes.taxAmount);
+    const serviceCharge = await serviceChargeOf(db, { restaurantId, branchId, orderType, isPlatform: !!platform }, subtotal - discount);
     return {
         lines, unavailable, coupon, couponError, subtotal, discount, tax,
         discountIds: [
@@ -276,6 +279,6 @@ export const pricePosCart = async (params: {
         ]
             .filter((id, i, all) => all.indexOf(id) === i),
         includedTax: priceToCents(taxes.includedTaxAmount), taxLines: taxes.taxes,
-        deliveryFee, fullDeliveryFee, total: subtotal - discount + tax + deliveryFee,
+        serviceCharge, deliveryFee, fullDeliveryFee, total: subtotal - discount + serviceCharge + tax + deliveryFee,
     };
 };

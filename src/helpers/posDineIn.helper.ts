@@ -14,6 +14,7 @@ import { posDetailsJoin, updatePosOrder } from "./posOrderDetails.helper";
 import { resolveOrderTaxes } from "./tax.helper";
 import { notifyPosBranch } from "../services/socket/socketService";
 import { SOCKET_EVENTS } from "../services/socket/socketEvents";
+import { serviceChargeOf } from "./posServiceCharge.helper";
 
 export type ItemRow = typeof orderItems.$inferSelect;
 
@@ -127,11 +128,13 @@ export const recalculate = async (tx: DbTx, order: OrderRow): Promise<OrderRow> 
         restaurantId: order.restaurantId, branchId: order.branchId, orderSource: "pos", executor: tx,
         items: items.map((i) => ({ foodId: i.foodId, totalPrice: i.totalPrice })),
     });
+    const serviceCharge = await serviceChargeOf(tx, { restaurantId: order.restaurantId, branchId: order.branchId!, orderType: "dine_in" }, subtotal);
     await dropUnpaidChecks(tx, order.id);
     const changes = {
         subtotal: fromCents(subtotal), taxAmount: fromCents(priceToCents(taxes.taxAmount)),
         includedTaxAmount: fromCents(priceToCents(taxes.includedTaxAmount)), taxDetails: taxes.taxes,
-        totalAmount: fromCents(subtotal + priceToCents(taxes.taxAmount)),
+        serviceCharge: fromCents(serviceCharge),
+        totalAmount: fromCents(subtotal + serviceCharge + priceToCents(taxes.taxAmount)),
     };
     await updatePosOrder(tx, order.id, { ...changes, posStatus: "open" });
     return { ...order, ...changes, posStatus: "open" };

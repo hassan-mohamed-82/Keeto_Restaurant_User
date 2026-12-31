@@ -4574,6 +4574,236 @@
               "response": []
             }
           ]
+        },
+        {
+          "name": "22. Service Fees",
+          "description": "The POS adds the active fees of the branch and order type to each order, in serviceCharge.",
+          "item": [
+            {
+              "name": "Create service fee",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code < 300) {",
+                      "    const data = pm.response.json().data;",
+                      "    const save = (key, value) => value && pm.collectionVariables.set(key, value);",
+                      "    save(\"serviceFeeId\", data?.data?.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Service\",\n  \"nameAr\": \"خدمة\",\n  \"amount\": 12,\n  \"amountType\": \"percentage\",\n  \"modules\": [\n    \"dine_in\"\n  ],\n  \"branchIds\": [\n    \"{{branchId}}\"\n  ],\n  \"status\": \"active\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees"
+                  ]
+                },
+                "description": "amountType: percentage | value. modules: take_away | dine_in | delivery | car | all."
+              },
+              "response": []
+            },
+            {
+              "name": "Get all service fees",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1",
+                      "disabled": true
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "active",
+                      "disabled": true
+                    },
+                    {
+                      "key": "all",
+                      "value": "true",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get form options",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees/options",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees",
+                    "options"
+                  ]
+                },
+                "description": "Active branches, modules and amount types."
+              },
+              "response": []
+            },
+            {
+              "name": "Get service fee by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees/{{serviceFeeId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees",
+                    "{{serviceFeeId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Get branches of a service fee",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees/{{serviceFeeId}}/branches",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees",
+                    "{{serviceFeeId}}",
+                    "branches"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Update service fee",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"amount\": 10\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees/{{serviceFeeId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees",
+                    "{{serviceFeeId}}"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Toggle service fee status",
+              "request": {
+                "method": "PATCH",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees/{{serviceFeeId}}/toggle-status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees",
+                    "{{serviceFeeId}}",
+                    "toggle-status"
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Delete service fee",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/service-fees/{{serviceFeeId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "service-fees",
+                    "{{serviceFeeId}}"
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
         }
       ]
     },
@@ -7437,6 +7667,11 @@
     {
       "key": "cashierPassword",
       "value": "123456",
+      "type": "string"
+    },
+    {
+      "key": "serviceFeeId",
+      "value": "",
       "type": "string"
     },
     {

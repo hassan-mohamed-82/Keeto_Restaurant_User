@@ -40,7 +40,7 @@ Show `message` to the user and use `details.reason` in the code. A failed valida
 
 ## PART 1: SETUP
 
-**Everything here is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, then `add_pos_cart_kitchen.sql`, then `add_printer_role.sql`, then `add_hall_layout.sql`, before starting the new code.
+**Everything here is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, then `add_pos_cart_kitchen.sql`, then `add_printer_role.sql`, then `add_hall_layout.sql`, then `add_pos_service_charge.sql`, before starting the new code.
 
 ### 1.1 Cashiers who log in: `/cashier-men`
 
@@ -145,7 +145,51 @@ A branch with one printer needs nothing: leave `role` as `all`. With more, set `
 
 Use **one** `receipt` and **one** `kitchen` printer per branch. With two of the same role the server can't choose, and the cashier's app has to. Save the printer with its `branchId`, or it is never chosen automatically.
 
-### 1.8 Drawing the hall: `/halls/:id/layout`
+### 1.8 Service fees: `/service-fees`
+
+An extra amount the restaurant adds to the bill, such as 12% service on tables. The admin sets how much, on which order types, and in which branches.
+
+> The POS adds these fees to its orders by itself. Run `add_pos_service_charge.sql` first.
+
+```json
+{ "name": "Service", "nameAr": "خدمة", "amount": 12, "amountType": "percentage", "modules": ["dine_in"], "branchIds": ["b1…"], "status": "active" }
+```
+
+| **Key** | **Meaning** |
+|---|---|
+| `amountType` | `percentage`: a percentage of the bill. `value`: a fixed amount in pounds |
+| `amount` | 12 means 12% or 12 pounds, by `amountType`. The server accepts a percentage over 100, so check it in the form |
+| `modules` | `dine_in`, `take_away`, `delivery`, `car` or `all`. Note `take_away`: POS orders write it `takeaway` |
+| `branchIds` | At least one branch. A new branch is not added by itself |
+| `status` | `active` or `inactive` |
+
+**In the admin panel (built)**
+
+1. Open the form with GET `/service-fees/options`: branches, modules and amount types.
+2. Save with POST `/service-fees`.
+3. Show the list with GET `/service-fees`. Open one with GET `/service-fees/:id` to see its branches.
+4. Stop it for a while with PATCH `/service-fees/:id/toggle-status`. Delete it only when it was a mistake.
+
+**On the POS**
+
+1. The cashier opens a table or a cart. The server finds the active fees of that branch and order type and adds them together.
+2. A percentage is calculated on the items after the coupon, without tax and delivery fee. 12% of 200.00 is 24.00. A fixed amount is added once per order. An order without items has no fee.
+3. The amount shows in `serviceCharge` and is part of `totalAmount`. It changes with the items. The cashier types nothing.
+4. If the admin changes a fee while a cart is waiting, checkout answers `PRICE_CHANGED` with the new total, so the cashier tells the customer first. An open table takes the new fee the next time its items change.
+5. It prints on its own line on the check and the receipt, never on kitchen papers. A split bill shares it between the checks.
+6. After payment the order keeps its amount, even if the admin changes the fee later. A refund of one item gives back its share of the fee too.
+7. The reports show the total in `serviceCharges`.
+
+**Rules**
+
+- **No tax on the service fee.** Tax is calculated on the items only.
+- **Platform orders (such as Talabat) have no service fee**, because the customer pays the platform's price.
+- **Online orders are not charged** this fee.
+- `car` has no POS order type, so it does nothing on the POS.
+
+Two different things have this name. `serviceFee` in online orders and the restaurant wallet is what the **Keeto platform** takes for each order, from the business plan. This part is about what the **restaurant** charges its customers.
+
+### 1.9 Drawing the hall: `/halls/:id/layout`
 
 The admin draws each hall once, and the cashier sees the same drawing on the POS. The drawing is a few numbers for each table, not a picture.
 
@@ -404,6 +448,7 @@ Response:
     "discounts": "50.00",
     "tax": "515.80",
     "includedTax": "0.00",
+    "serviceCharges": "0.00",
     "deliveryFees": "60.00",
     "orderTypes": [
       {
@@ -465,6 +510,7 @@ Response:
       "discounts": "50.00",
       "tax": "515.80",
       "includedTax": "0.00",
+      "serviceCharges": "0.00",
       "deliveryFees": "60.00",
       "orderTypes": [
         {
@@ -545,6 +591,7 @@ Response:
       "discounts": "50.00",
       "tax": "515.80",
       "includedTax": "0.00",
+      "serviceCharges": "0.00",
       "deliveryFees": "60.00",
       "orderTypes": [
         {
@@ -788,6 +835,7 @@ Response:
     "discounts": "0.00",
     "tax": "0.00",
     "includedTax": "0.00",
+    "serviceCharges": "0.00",
     "deliveryFees": "0.00",
     "platformDue": "0.00"
   },
@@ -1567,6 +1615,7 @@ Response:
     "discounts": "0.00",
     "tax": "0.00",
     "includedTax": "0.00",
+    "serviceCharges": "0.00",
     "deliveryFees": "0.00",
     "platformDue": "0.00"
   },
@@ -1866,6 +1915,143 @@ Response:
 ```json
 { "message": "Printer deleted successfully" }
 ```
+
+#### Service Fees
+
+**POST `/restaurant/service-fees`**: Create a service fee. amount, amountType, branchIds and modules are required. status is active when left out. amount is saved with 2 decimals. The names are optional, but send at least one so the admin can recognise the fee.
+
+Request:
+
+```json
+{
+  "name": "Service",
+  "nameAr": "خدمة",
+  "amount": 12,
+  "amountType": "percentage",
+  "modules": [ "dine_in" ],
+  "branchIds": [ "b1…" ],
+  "status": "active"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "sf1…",
+  "restaurantId": "r1…",
+  "name": "Service",
+  "nameAr": "خدمة",
+  "nameFr": null,
+  "amount": "12.00",
+  "amountType": "percentage",
+  "modules": [ "dine_in" ],
+  "branchIds": [ "b1…" ],
+  "branches": [ { "id": "b1…", "name": "Smouha", "nameAr": null, "nameFr": null } ],
+  "status": "active",
+  "createdAt": "2026-12-31T16:16:20.000Z",
+  "updatedAt": "2026-12-31T16:16:20.000Z"
+}
+```
+
+**GET `/restaurant/service-fees`**: List the service fees. Newest first, 10 per page. The list has no branches; open one fee to see them. name comes in the language of lang. all=true returns every fee in one page.
+
+Response:
+
+```json
+[
+  {
+    "id": "sf1…",
+    "name": "Service",
+    "amount": "12.00",
+    "amountType": "percentage",
+    "modules": [ "dine_in" ],
+    "status": "active",
+    "createdAt": "2026-12-31T16:16:20.000Z",
+    "updatedAt": "2026-12-31T16:16:20.000Z"
+  }
+]
+```
+
+**GET `/restaurant/service-fees/options`**: Data for the form. The active branches, the modules and the amount types to choose from.
+
+Response:
+
+```json
+{
+  "branches": [ { "id": "b1…", "name": "Smouha", "nameAr": null, "nameFr": null } ],
+  "modules": [ "take_away", "dine_in", "delivery", "car", "all" ],
+  "amountTypes": [ "percentage", "value" ]
+}
+```
+
+**GET `/restaurant/service-fees/:id`**: One service fee. With the names of its branches.
+
+Response:
+
+```json
+{
+  "id": "sf1…",
+  "restaurantId": "r1…",
+  "name": "Service",
+  "nameAr": "خدمة",
+  "nameFr": null,
+  "amount": "12.00",
+  "amountType": "percentage",
+  "modules": [ "dine_in" ],
+  "branchIds": [ "b1…" ],
+  "branches": [ { "id": "b1…", "name": "Smouha", "nameAr": null, "nameFr": null } ],
+  "status": "active",
+  "createdAt": "2026-12-31T16:16:20.000Z",
+  "updatedAt": "2026-12-31T16:16:20.000Z"
+}
+```
+
+**GET `/restaurant/service-fees/:id/branches`**: Branches of a service fee.
+
+Response:
+
+```json
+[ { "id": "b1…", "name": "Smouha" } ]
+```
+
+**PUT `/restaurant/service-fees/:id`**: Update a service fee. Send only what changes. branchIds and modules replace the old lists.
+
+Request:
+
+```json
+{ "amount": 10 }
+```
+
+Response:
+
+```json
+{
+  "id": "sf1…",
+  "restaurantId": "r1…",
+  "name": "Service",
+  "nameAr": "خدمة",
+  "nameFr": null,
+  "amount": "10.00",
+  "amountType": "percentage",
+  "modules": [ "dine_in" ],
+  "branchIds": [ "b1…" ],
+  "branches": [ { "id": "b1…", "name": "Smouha", "nameAr": null, "nameFr": null } ],
+  "status": "active",
+  "createdAt": "2026-12-31T16:16:20.000Z",
+  "updatedAt": "2026-12-31T16:16:20.000Z"
+}
+```
+
+**PATCH `/restaurant/service-fees/:id/toggle-status`**: Switch a service fee on or off. No body. It becomes the opposite of what it was.
+
+Response:
+
+```json
+{ "id": "sf1…", "status": "inactive" }
+```
+
+**DELETE `/restaurant/service-fees/:id`**: Delete a service fee. Deletes it for good. To stop it for a while, switch it off instead. The answer has only a message.
 
 ### 3.4 Dine-in setup
 

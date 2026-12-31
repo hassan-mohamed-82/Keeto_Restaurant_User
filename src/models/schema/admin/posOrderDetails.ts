@@ -1,4 +1,4 @@
-import { mysqlTable, char, int, boolean, json, mysqlEnum, index, foreignKey } from "drizzle-orm/mysql-core";
+import { mysqlTable, char, int, boolean, json, mysqlEnum, index, foreignKey, decimal } from "drizzle-orm/mysql-core";
 import { orders, POS_ORDER_STATUSES } from "./order";
 import { posSessions } from "./posSessions";
 import { cashierMen } from "./cashierMan";
@@ -22,6 +22,8 @@ export const posOrderDetails = mysqlTable("pos_order_details", {
     groupModuleId: char("group_module_id", { length: 36 }),
     // true = the platform pays the restaurant later (its due switch when the order was created)
     isPlatformDue: boolean("is_platform_due").notNull().default(false),
+    // The restaurant's service fees, already inside orders.totalAmount. orders.serviceFee is the Keeto platform's fee
+    serviceCharge: decimal("service_charge", { precision: 10, scale: 2 }).notNull().default("0.00"),
     // Dine-in only
     tableId: char("table_id", { length: 36 }),
     captainId: char("captain_id", { length: 36 }),

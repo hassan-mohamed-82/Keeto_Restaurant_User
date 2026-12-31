@@ -320,6 +320,7 @@ In a dine-in order (`checks` is empty until the bill is split):
     "discounts": "0.00",
     "tax": "40.94",
     "includedTax": "0.00",
+    "serviceCharges": "0.00",
     "deliveryFees": "0.00",
     "platformDue": "30.10"
   },
@@ -2651,10 +2652,12 @@ Each terminal joins the room of its branch after login.
 24. A session with open tables can close only with `leaveOpenOrders: true`. Any other session can take their payment.
 25. A check can't be printed, split or paid while items are waiting to be sent to the kitchen.
 26. In reports, an order counts in the session that created it, and money counts in the session that received it. A day is the sum of the sessions opened in it, and starts when the daily order number restarts.
+27. `serviceCharge` is the restaurant's service fee, set by the admin per branch and order type. The server calculates it on the items after the coupon and adds it to `totalAmount`; the app only shows it as its own line. It has no tax, and platform orders have none.
+28. Load `GET /menu` with the same `orderType` and `groupModuleId` as the cart. Takeaway, delivery, dine-in and each platform can have their own prices, and `/menu` without `orderType` returns the takeaway prices.
 
 ### Not built yet
 
 1. Manual discount.
-2. Dine-in: service charge, coupons, a captain login, and ordering from the table QR.
+2. Dine-in: coupons, a captain login, and ordering from the table QR.
 3. Shipping companies and automatic dispatch for POS deliveries, and loyalty points for POS orders.
 4. Printers by menu category, such as grill and drinks: all kitchen items go to the kitchen printer.
