@@ -10,6 +10,7 @@ import {
     getDeliveryManReport,
     getFoodReport,
 } from "../../controllers/admin/Report";
+import { getCompareReport, exportCompareReport } from "../../controllers/admin/compareReport";
 import { getCashReport } from "../../controllers/admin/financialLedger";
 import { getPosReport } from "../../controllers/admin/posReport";
 import { posReportQuerySchema } from "../../validation/pos/reports";
@@ -23,6 +24,7 @@ import {
     foodReportQuerySchema,
     pointsReportQuerySchema,
     pointsTransactionsQuerySchema,
+    compareReportQuerySchema,
 } from "../../validation/admin/report";
 
 const router = Router();
@@ -62,6 +64,13 @@ router.get("/points/transactions", hasPermission("report", "read"), validate(poi
 
 // نفس تقرير النقاط كملف Excel
 router.get("/points/export", hasPermission("report", "read"), validate(pointsReportQuerySchema, "query"), catchAsync(exportPointsReport));
+
+// تقرير مقارنة فترتين: العملاء، متوسط الإيراد، إيرادات ووحدات العروض، الأصناف
+// GET /report/compare?startDate=2026-12-01&endDate=2026-12-31&compareStartDate=...&compareEndDate=...&branchId=...&foodIds=a,b&groupBy=day|weekday
+router.get("/compare", hasPermission("report", "read"), validate(compareReportQuerySchema, "query"), catchAsync(getCompareReport));
+
+// نفس تقرير المقارنة كملف Excel (lang=ar|en)
+router.get("/compare/export", hasPermission("report", "read"), validate(compareReportQuerySchema, "query"), catchAsync(exportCompareReport));
 
 // تحميل كشف حساب المطعم كـ PDF
 //GET /report/my-restaurant/invoice?startDate=2026-01-01&endDate=2026-05-19

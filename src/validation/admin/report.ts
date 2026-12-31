@@ -70,3 +70,17 @@ export const pointsTransactionsQuerySchema = pointsReportFilters.extend({
 });
 
 export type PointsTransactionsQuery = z.infer<typeof pointsTransactionsQuerySchema>;
+
+export const compareReportQuerySchema = z.object({
+    startDate: filterDateString.optional(),
+    endDate: filterDateString.optional(),
+    compareStartDate: filterDateString.optional(),
+    compareEndDate: filterDateString.optional(),
+    branchId: z.string().optional(),
+    // comma separated food ids
+    foodIds: z.string().optional(),
+    groupBy: z.enum(["day", "weekday"]).optional(),
+    lang: z.enum(["ar", "en"]).optional(),
+});
+
+export type CompareReportQuery = z.infer<typeof compareReportQuerySchema>;
