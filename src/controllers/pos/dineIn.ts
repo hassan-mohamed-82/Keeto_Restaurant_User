@@ -19,7 +19,7 @@ import {
     notifyTable, ON_TABLE, paidCents, paidQuantities, recalculate, setOccupied,
 } from "../../helpers/posDineIn.helper";
 import {
-    branchSnapshotOf, buildBillJob, buildKitchenJob, buildOrderJobs, countDiscountUse, findBranchOrder, hashRequest, insertOrderItems, keyConflict,
+    addOrderItems, branchSnapshotOf, buildBillJob, buildKitchenJob, buildOrderJobs, countDiscountUse, findBranchOrder, hashRequest, insertOrderItems, joinSameLines, keyConflict,
     loadMergedTables, lockPosOrder, lockSession, newLineInput, notifyPosOrder, orderPaymentStatus, orderStatus, parsePayments, pickSession, presentCheck, presentOrder,
     readIdempotencyKey, requireOpenSession, savePayments, type OrderRow,
 } from "../../helpers/posOrder.helper";
@@ -107,7 +107,7 @@ export const openTable = async (req: Request, res: Response) => {
     if (captainId && !captain) throw new NotFound("Captain not found in your branch");
     if (customerId) await assertNotBlocked(db, restaurantId, await findCustomer(db, restaurantId, customerId));
     const [priced, [settings], [branch]] = await Promise.all([
-        pricePosCart({ restaurantId, branchId, orderType: "dine_in", platform: null, couponCode: null, lines: items.map(newLineInput) }),
+        pricePosCart({ restaurantId, branchId, orderType: "dine_in", platform: null, couponCode: null, lines: joinSameLines(items.map(newLineInput)) }),
         db.select().from(restaurantSettings).where(eq(restaurantSettings.restaurantId, restaurantId)).limit(1),
         db.select().from(branches).where(eq(branches.id, branchId)).limit(1),
     ]);
@@ -160,12 +160,12 @@ export const addItems = async (req: Request, res: Response) => {
     const { restaurantId, branchId } = cashier;
     const before = await findBranchOrder(branchId, req.params.id);
     const priced = await pricePosCart({
-        restaurantId, branchId, orderType: "dine_in", platform: null, couponCode: null, lines: req.body.items.map(newLineInput),
+        restaurantId, branchId, orderType: "dine_in", platform: null, couponCode: null, lines: joinSameLines(req.body.items.map(newLineInput)),
         priorCents: toCents(before.subtotal),
     });
     const { order, ids } = await runPosTx(async (tx) => {
         const locked = await lockDineIn(tx, branchId, before.id);
-        const ids = await insertOrderItems(tx, locked.id, priced.lines);
+        const ids = await addOrderItems(tx, locked.id, priced.lines);
         const counted = parseJsonArray(locked.posDiscountIds);
         const fresh = priced.discountIds.filter((id) => !counted.includes(id));
         if (fresh.length) {

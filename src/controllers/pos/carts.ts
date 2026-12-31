@@ -17,7 +17,7 @@ import { fromCents, toCents } from "../../helpers/money.helper";
 import { loadPosModule } from "../../helpers/posCatalog.helper";
 import { assertNotBlocked, findCustomer, presentAddress, resolveZone, visibleAddresses } from "../../helpers/posDelivery.helper";
 import {
-    branchSnapshotOf, buildCartKitchenJob, buildCheckJob, buildKitchenJob, buildOrderJobs, countDiscountUse, hashRequest, insertOrderItems, keyConflict, lineNote, lockSession,
+    branchSnapshotOf, buildCartKitchenJob, buildCheckJob, buildKitchenJob, buildOrderJobs, choicesOf, countDiscountUse, hashRequest, insertOrderItems, joinSameLines, keyConflict, lineNote, lockSession,
     newLineInput, parseJson, parsePayments, pickSession, presentOrder, readIdempotencyKey, requireOpenSession, savePayments, type OrderRow, type PrintItem,
 } from "../../helpers/posOrder.helper";
 import {
@@ -215,7 +215,7 @@ export const createCart = async (req: Request, res: Response) => {
         groupModuleId: groupModuleId || null, couponCode: couponCode || null, userId: customerId || null, addressId: addressId || null,
     } as const;
     await checkParty(cashier, head);
-    const priced = await price(head, items.map(newLineInput));
+    const priced = await price(head, joinSameLines(items.map(newLineInput)));
 
     const id = uuidv4();
     await runPosTx(async (tx) => {
@@ -232,12 +232,6 @@ export const printItems = (lines: PricedLine[], lang: Language): PrintItem[] => 
     variations: l.options.map((o) => ({ name: getLocalizedName(o.variation, lang), option: getLocalizedName(o, lang) })),
     addons: l.addons.map((a) => ({ name: getLocalizedName(a, lang), quantity: a.quantity })),
 }));
-
-/** The choices of a line in one fixed form, to see if they changed. */
-const choicesOf = (l: CartLineInput) => JSON.stringify([
-    l.weight === null ? null : Number(l.weight), l.variations.flatMap((v) => v.optionIds.map((o) => `${v.variationId}:${o}`)).sort(),
-    l.addons.map((a) => `${a.addonId}:${a.quantity}`).sort(), [...l.noteItemIds].sort(), l.note || null,
-]);
 
 /** What the kitchen must stop: sent lines that were removed, or have a smaller quantity. */
 const findVoids = (before: CartLineInput[], after: CartLineInput[]) => before.filter((l) => l.sent).flatMap((old) => {
@@ -288,6 +282,7 @@ export const updateCart = async (req: Request, res: Response) => {
                 noteItemIds: item.noteItemIds ?? old.noteItemIds, note: item.note === undefined ? old.note : item.note || null,
             };
         });
+        lines = joinSameLines(lines, (l) => !rows.some((r) => r.id === l.id));
     }
     const voids = findVoids(rows.map(toInput), lines);
     if (voids.length) {

@@ -1217,7 +1217,7 @@ Takeaway and delivery carts are saved on the server. A normal order is two calls
 
 #### POST `/carts`
 
-**Create a cart with its items.** Send everything you already know. Only orderType is required. groupModuleId (takeaway only) applies the platform prices. orderType is takeaway or delivery. customerId is optional for takeaway. addressId is for delivery only, and can be added later, before checkout. weight is only for food sold by weight. customer is { id, name, phone } and address has the same fields as in Customers, or null. available turns false on a line that can not be sold now. label is null until the cart is held, expiresAt too. orderId is filled after checkout.
+**Create a cart with its items.** Send everything you already know. Only orderType is required. Identical items (same product, choices, add-ons, weight and notes) become one line with a bigger quantity. groupModuleId (takeaway only) applies the platform prices. orderType is takeaway or delivery. customerId is optional for takeaway. addressId is for delivery only, and can be added later, before checkout. weight is only for food sold by weight. customer is { id, name, phone } and address has the same fields as in Customers, or null. available turns false on a line that can not be sold now. label is null until the cart is held, expiresAt too. orderId is filled after checkout.
 
 Request:
 
@@ -1248,7 +1248,7 @@ Errors: `422 PLATFORM_TAKEAWAY_ONLY`, `409 SESSION_NOT_OPEN`, `409 MODULE_INACTI
 
 #### PUT `/carts/:id`
 
-**Change anything in the cart.** Add, change or remove items, or set the customer, address, coupon, order type or platform. Only version is required; fields you leave out stay the same. items, when sent, is the full list: a line with an id is kept or changed, a line without an id is new, and a missing line is removed. Changing the customer or the order type removes the old address. Changing a held cart makes it active again. An item that is in the kitchen (sentAt is filled) can only be removed or reduced: that needs voidReason and the permission pos.order.void, and the answer has printJobs with a VOID ticket. The platform can not change after items were sent.
+**Change anything in the cart.** Add, change or remove items, or set the customer, address, coupon, order type or platform. Only version is required; fields you leave out stay the same. items, when sent, is the full list: a line with an id is kept or changed, a line without an id is new, and a missing line is removed. A new line that is identical to one in the cart (same product, choices, add-ons, weight and notes) increases its quantity, so replace your list with items from the answer. It stays a separate line when the first one is already in the kitchen, so it can be sent as another round. Changing the customer or the order type removes the old address. Changing a held cart makes it active again. An item that is in the kitchen (sentAt is filled) can only be removed or reduced: that needs voidReason and the permission pos.order.void, and the answer has printJobs with a VOID ticket. The platform can not change after items were sent.
 
 Request:
 
@@ -1581,7 +1581,7 @@ Response is the **Order object** (section 2.0).
 
 #### POST `/orders/:id/items`
 
-**Add items (new round).** Allowed while the order is open or billing (billing goes back to open). New items stay unsent until send-to-kitchen. Checks that are not paid yet are removed, so split the bill again.
+**Add items (new round).** Allowed while the order is open or billing (billing goes back to open). New items stay unsent until send-to-kitchen. An item identical to one that is not sent yet, at the same price, increases its quantity, and addedItemIds has the id of that line. Checks that are not paid yet are removed, so split the bill again.
 
 Request:
 

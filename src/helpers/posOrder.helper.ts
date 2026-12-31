@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import { Request } from "express";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../models/connection";
 import {
@@ -137,6 +137,33 @@ export const newLineInput = (item: any): CartLineInput => ({
     variations: item.variations ?? [], addons: item.addons ?? [], noteItemIds: item.noteItemIds ?? [], note: item.note || null,
 });
 
+/** The choices of a line in one fixed form, to see if they changed. */
+export const choicesOf = (l: CartLineInput) => JSON.stringify([
+    l.weight === null ? null : Number(l.weight), l.variations.flatMap((v) => v.optionIds.map((o) => `${v.variationId}:${o}`)).sort(),
+    l.addons.map((a) => `${a.addonId}:${a.quantity}`).sort(), [...l.noteItemIds].sort(), l.note || null,
+]);
+
+const MAX_QUANTITY = 999;
+/**
+ * The same product with the same choices, add-ons, weight and note is one line with a bigger quantity.
+ * Only new lines join another one. A line in the kitchen never grows: the new quantity must be sent too.
+ */
+export const joinSameLines = (lines: CartLineInput[], isNew: (l: CartLineInput) => boolean = () => true) => {
+    const keyOf = (l: CartLineInput) => `${l.foodId}|${choicesOf(l)}`;
+    const targets = new Map<string, CartLineInput>();
+    for (const l of lines) if (!isNew(l) && !l.sent && !targets.has(keyOf(l))) targets.set(keyOf(l), l);
+    return lines.filter((l) => {
+        if (!isNew(l)) return true;
+        const same = targets.get(keyOf(l));
+        if (same && same.quantity + l.quantity <= MAX_QUANTITY) {
+            same.quantity += l.quantity;
+            return false;
+        }
+        targets.set(keyOf(l), l);
+        return true;
+    });
+};
+
 export const lineNote = (line: PricedLine, lang: Language) =>
     [...line.noteItems.map((n) => getLocalizedName(n, lang)), line.input.note].filter(Boolean).join(", ") || null;
 
@@ -163,6 +190,30 @@ export const insertOrderItems = async (
         orderedWeight: l.weight, finalWeight: l.weight, weightUnit: l.weight === null ? null : l.food.row.weight_unit ?? "kg" as const,
     })));
     return ids;
+};
+
+/** The dine-in version of joinSameLines: adds to items that wait to be sent, at the same price. Returns the id of each line. */
+export const addOrderItems = async (tx: DbTx, orderId: string, lines: PricedLine[]) => {
+    const waiting = await tx.select().from(orderItems).where(and(eq(orderItems.orderId, orderId), isNull(orderItems.sentAt))).for("update");
+    const keyOf = (weight: string | null, options: any[], addons: any[], prices: (string | null)[], note: string | null) => JSON.stringify([
+        weight === null ? null : Number(weight), options.map((o) => `${o.variationId}:${o.optionId}`).sort(),
+        addons.map((a) => `${a.addonId}:${a.quantity}`).sort(), prices.map((p) => priceToCents(p)), note || null,
+    ]);
+    const found = lines.map((l) => {
+        const key = keyOf(l.weight, l.options, l.addons, [l.baseCents, l.optionsCents, l.addonsCents].map(fromCents), lineNote(l, "en"));
+        return waiting.find((i) => i.foodId === l.food.id && i.quantity + l.input.quantity <= MAX_QUANTITY && key === keyOf(
+            i.orderedWeight, parseJson<any[]>(i.variations, []), parseJson<any[]>(i.addons, []), [i.basePrice, i.variationsPrice, i.addonsPrice], i.note,
+        ));
+    });
+    for (const [n, item] of found.entries()) {
+        if (!item) continue;
+        const line = lines[n], quantity = item.quantity + line.input.quantity;
+        const [{ max }] = await tx.select({ max: food.Maximum_Purchase }).from(food).where(eq(food.id, item.foodId));
+        if (max && quantity > max) throw unprocessable(`The maximum quantity of "${line.food.name}" is ${max}`, "FOOD_UNAVAILABLE", { itemId: item.id });
+        await tx.update(orderItems).set({ quantity, totalPrice: fromCents(priceToCents(item.totalPrice) + line.lineCents) }).where(eq(orderItems.id, item.id));
+    }
+    const added = await insertOrderItems(tx, orderId, lines.filter((_, n) => !found[n]));
+    return found.map((item) => item?.id ?? added.shift()!);
 };
 
 export const countDiscountUse = async (tx: DbTx, ids: string[]) => {
