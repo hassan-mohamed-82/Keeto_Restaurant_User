@@ -1421,7 +1421,7 @@ One order model for all three types. Takeaway and delivery orders come from cart
 
 #### POST `/orders`
 
-**Open a dine-in order.** Header Idempotency-Key required. Dine-in only: the open order is the table's cart. Takeaway and delivery orders are created by POST /carts/:id/checkout. guests can not be more than the capacity of the table. Items are optional here and stay unsent until send-to-kitchen. Each item keeps the price it had when it was added, so a later menu change does not touch an open bill. captainId must work in that hall. Coupons are for carts only.
+**Open a dine-in order.** Header Idempotency-Key required. Dine-in only: the open order is the table's cart. Takeaway and delivery orders are created by POST /carts/:id/checkout. Items are optional here and stay unsent until send-to-kitchen. Each item keeps the price it had when it was added, so a later menu change does not touch an open bill. captainId must work in that hall. Coupons are for carts only.
 
 Request:
 
@@ -1470,7 +1470,7 @@ Response is the **Order object** (section 2.0), with:
 }
 ```
 
-Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 TABLE_OCCUPIED`, `409 TABLE_INACTIVE`, `422 TABLE_CAPACITY_EXCEEDED`, `409 MODULE_INACTIVE`, `409 IDEMPOTENCY_CONFLICT`.
+Errors: `409 SESSION_NOT_OPEN`, `422 SESSION_REQUIRED`, `409 TABLE_OCCUPIED`, `409 TABLE_INACTIVE`, `409 MODULE_INACTIVE`, `409 IDEMPOTENCY_CONFLICT`.
 
 #### GET `/orders`
 
@@ -1980,7 +1980,7 @@ Response:
 
 #### POST `/orders/:id/move-table`
 
-**Move to another table.** Items, rounds, payments and split checks stay on the order. The old table becomes free and the new one occupied. The new table must be free, active, in this branch and big enough for the guests. Tables merged with the order stay with it and their chairs count too. The order can also move to one of them. Nothing is printed for the kitchen.
+**Move to another table.** Items, rounds, payments and split checks stay on the order. The old table becomes free and the new one occupied. The new table must be free, active and in this branch. Tables merged with the order stay with it. The order can also move to one of them. Nothing is printed for the kitchen.
 
 Request:
 
@@ -1998,7 +1998,7 @@ Response:
 }
 ```
 
-Errors: `409 TABLE_OCCUPIED`, `409 TABLE_INACTIVE`, `422 TABLE_CAPACITY_EXCEEDED`.
+Errors: `409 TABLE_OCCUPIED`, `409 TABLE_INACTIVE`.
 
 #### POST `/orders/:id/merge`
 
@@ -2473,7 +2473,6 @@ Plus all the **Sales fields** (section 2.0).
 | 422 | `SPLIT_QUANTITY_MISMATCH` | Split items do not add up to the order | Fix the split |
 | 409 | `CART_EMPTY` | Hold, print or checkout with no items | Add items or abandon |
 | 409 | `CART_CONVERTED` | Cart already became an order | Open the returned orderId |
-| 422 | `TABLE_CAPACITY_EXCEEDED` | More guests than the capacity of the table. details has capacity and guests | Choose a bigger table |
 | 400 | `VOID_REASON_REQUIRED` | Removing an item or a cart that is in the kitchen without a reason | Ask for the reason |
 | 409 | `TABLE_OCCUPIED` | Opening or moving to a busy table | Refresh the table map |
 | 409 | `ITEM_ALREADY_SENT` | Editing a sent item | Offer void instead |

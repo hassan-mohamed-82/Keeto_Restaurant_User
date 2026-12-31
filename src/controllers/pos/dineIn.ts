@@ -15,7 +15,7 @@ import { fromCents, toCents } from "../../helpers/money.helper";
 import { loadPosModule } from "../../helpers/posCatalog.helper";
 import { assertNotBlocked, findCustomer } from "../../helpers/posDelivery.helper";
 import {
-    assertFits, assertNothingUnsent, badItem, completeDineIn, dropUnpaidChecks, loadChecks, loadItems, lockDineIn, lockFreeTable, logOrderEvent, notifyDineIn,
+    assertNothingUnsent, badItem, completeDineIn, dropUnpaidChecks, loadChecks, loadItems, lockDineIn, lockFreeTable, logOrderEvent, notifyDineIn,
     notifyTable, ON_TABLE, paidCents, paidQuantities, recalculate, setOccupied,
 } from "../../helpers/posDineIn.helper";
 import {
@@ -115,7 +115,6 @@ export const openTable = async (req: Request, res: Response) => {
         const again = await findByKey(tx);
         if (again) return { order: again, created: false };
         const { table } = await lockFreeTable(tx, branchId, tableId);
-        assertFits(table, guests);
         const captainHalls = parseJsonArray(captain?.hallIds);
         if (captainHalls.length && !captainHalls.includes(table.hallId)) throw new BadRequest(`${captain!.name} doesn't work in this hall`);
 
@@ -257,10 +256,9 @@ export const moveTable = async (req: Request, res: Response) => {
     const { order, from } = await runPosTx(async (tx) => {
         const order = await lockDineIn(tx, cashier.branchId, req.params.id);
         if (order.tableId === toTableId) return { order, from: null };
-        const { table } = await lockFreeTable(tx, cashier.branchId, toTableId, order.id);
+        await lockFreeTable(tx, cashier.branchId, toTableId, order.id);
         // الضيوف يحتفظون بباقي الطاولات المدموجة. ولو انتقلوا إلى واحدة منها تصبح هي الأساسية
         const merged = await loadMergedTables(tx, [order.id]);
-        assertFits({ ...table, capacity: merged.reduce((n, t) => (t.id === toTableId ? n : n + t.capacity), table.capacity) }, order.guests ?? 1);
         for (const t of merged) if (t.id === toTableId) await updatePosOrder(tx, t.sourceOrderId, { tableId: null });
         await updatePosOrder(tx, order.id, { tableId: toTableId });
         await setOccupied(tx, order.tableId, false);

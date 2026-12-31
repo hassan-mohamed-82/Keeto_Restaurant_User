@@ -5,7 +5,7 @@ import { db } from "../models/connection";
 import {
     halls, hallTables, orderChecks, orderEvents, orderItems, orderPayments, orders, posOrderDetails, type OrderCheck, type PosOrderEvent,
 } from "../models/schema";
-import { AppError, BadRequest, ConflictError, NotFound } from "../Errors";
+import { BadRequest, ConflictError, NotFound } from "../Errors";
 import type { DbTx } from "./financialLedger.helper";
 import { fromCents, toCents } from "./money.helper";
 import { priceToCents } from "./posCatalog.helper";
@@ -48,14 +48,6 @@ export const lockFreeTable = async (tx: DbTx, branchId: string, id: string, forO
     const busy = await findTableOrder(tx, id);
     if (busy && busy.id !== forOrderId) throw new ConflictError(`Table ${table.tblNumber} is busy`, { reason: "TABLE_OCCUPIED", orderId: busy.id });
     return { table, hall };
-};
-
-/** guests can't be more than the chairs of the table. Merged tables count together: the guests keep all of them. */
-export const assertFits = (table: { tblNumber: string; capacity: number }, guests: number) => {
-    if (guests <= table.capacity) return;
-    throw new AppError(`Table ${table.tblNumber} is for ${table.capacity} guests at most`, 422, {
-        reason: "TABLE_CAPACITY_EXCEEDED", capacity: table.capacity, guests,
-    });
 };
 
 export const setOccupied = async (tx: DbTx, tableId: string | null, occupied: boolean) => {

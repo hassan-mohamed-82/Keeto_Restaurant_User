@@ -121,7 +121,7 @@ open table → add items → send to kitchen → (more rounds) → print check �
 | **Step** | **Call** | **What it does** |
 |---|---|---|
 | 1 | `GET /tables` | Shows free and busy tables |
-| 2 | `POST /orders` | Opens the table with the number of guests, which can't be more than its capacity. Items are optional here |
+| 2 | `POST /orders` | Opens the table with the number of guests. It can be more than the table's `capacity`. Items are optional here |
 | 3 | `POST /orders/:id/items` | Adds items. Nothing goes to the kitchen yet |
 | 4 | `POST /orders/:id/send-to-kitchen` | Prints only the new items. Repeat 3 and 4 for each round |
 | 5 | `POST /orders/:id/print-check` | Prints the check |
@@ -130,7 +130,7 @@ open table → add items → send to kitchen → (more rounds) → print check �
 
 **Before the kitchen gets an item,** `PATCH /orders/:id/items/:itemId` changes it, and quantity 0 removes it. **After that,** `POST /orders/:id/items/:itemId/void` takes it off with a reason.
 
-**Guests change place?** `POST /orders/:id/move-table`. The order moves as it is, the old table becomes free and nothing is printed again. The new table must be free and big enough.
+**Guests change place?** `POST /orders/:id/move-table`. The order moves as it is, the old table becomes free and nothing is printed again. The new table must be free.
 
 **Two tables pay together?** `POST /orders/:id/merge` on the order that stays, with `sourceOrderIds`. Its items and guests grow, and the other orders become `merged` with a total of 0. **All the tables stay busy** and `GET /tables` shows them as merged: every one has the same `order` and lists the others in `mergedWith`. They become free together when the order is paid or cancelled. If the guests leave one of them earlier, `POST /orders/:id/release-table` frees it.
 
