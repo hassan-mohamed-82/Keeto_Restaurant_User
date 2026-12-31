@@ -120,13 +120,15 @@ open table → add items → send to kitchen → (more rounds) → print check �
 
 | **Step** | **Call** | **What it does** |
 |---|---|---|
-| 1 | `GET /tables` | Shows free and busy tables |
+| 1 | `GET /tables` | Shows the hall as the admin drew it, with free and busy tables |
 | 2 | `POST /orders` | Opens the table with the number of guests. It can be more than the table's `capacity`. Items are optional here |
 | 3 | `POST /orders/:id/items` | Adds items. Nothing goes to the kitchen yet |
 | 4 | `POST /orders/:id/send-to-kitchen` | Prints only the new items. Repeat 3 and 4 for each round |
 | 5 | `POST /orders/:id/print-check` | Prints the check |
 | 6 | `POST /orders/:id/split` | Optional. Splits the bill |
 | 7 | `POST /orders/:id/payments` | Takes the payment, all or part. When nothing is left to pay, the table becomes free |
+
+**The hall drawing:** the admin places the tables of each hall once with `PUT /api/restaurant/halls/:id/layout`, and `GET /tables` returns the same drawing in `layout`. When it is `null`, show the tables as a list. When the admin changes it, the POS gets `layout.updated` and calls `GET /tables` again.
 
 **Before the kitchen gets an item,** `PATCH /orders/:id/items/:itemId` changes it, and quantity 0 removes it. **After that,** `POST /orders/:id/items/:itemId/void` takes it off with a reason.
 

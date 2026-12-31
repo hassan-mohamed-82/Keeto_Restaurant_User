@@ -71,6 +71,9 @@ export const announcePosMenu = (restaurantId: string | null) => announce(SOCKET_
 /** Tells the open POS screens to load GET /pos/bootstrap again. It is never cached, so there is nothing to refresh first. */
 export const announcePosBootstrap = (restaurantId: string | null) => announce(SOCKET_EVENTS.POS_BOOTSTRAP_UPDATED, restaurantId);
 
+/** Tells the open POS screens to load GET /pos/tables again. */
+export const announcePosLayout = (restaurantId: string) => announce(SOCKET_EVENTS.POS_LAYOUT_UPDATED, restaurantId);
+
 /** Seconds until an offer or a discount starts or ends, at most MAX_SECONDS. */
 export const secondsToNextPriceChange = async (foods: Iterable<PosFood>, now: Date = new Date()): Promise<number> => {
     const cairo = dayjs(now).tz("Africa/Cairo");

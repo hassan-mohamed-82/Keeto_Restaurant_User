@@ -5,10 +5,12 @@ import {
     timestamp,
     boolean,
     int,
+    mysqlEnum,
 } from "drizzle-orm/mysql-core";
 import { sql, relations } from "drizzle-orm";
 import { restaurants } from "./restaurants";
 import { halls } from "./hall";
+import { TABLE_SHAPES } from "../../../types/hallLayout";
 
 export const hallTables = mysqlTable("hall_tables", {
     id: char("id", { length: 36 }).primaryKey().default(sql`(UUID())`),
@@ -23,6 +25,13 @@ export const hallTables = mysqlTable("hall_tables", {
     qr: varchar("qr", { length: 500 }).notNull(),
     occupied: boolean("occupied").default(false).notNull(),
     status: boolean("status").default(true).notNull(),
+    // Place on the drawing of the hall. NULL = not placed yet
+    shape: mysqlEnum("shape", TABLE_SHAPES).default("square").notNull(),
+    posX: int("pos_x"),
+    posY: int("pos_y"),
+    width: int("width"),
+    height: int("height"),
+    rotation: int("rotation").default(0).notNull(),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
 });

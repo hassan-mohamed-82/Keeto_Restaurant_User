@@ -83,6 +83,37 @@ The app shows `message` to the cashier and uses `details.reason` in its code. A 
 
 `unpaid`, `partial`, `paid`, `due` (the platform will pay), `partially_refunded`, `refunded`.
 
+#### 1.4 The hall drawing
+
+The admin draws each hall once. `GET /tables` returns that drawing with the live state of every table, so one call is enough to show the floor.
+
+1. `GET /tables`. Show each hall as a tab.
+2. `halls[].layout` is `null`: the admin didn't draw this hall. Show its tables as a list, sorted by number, as before.
+3. Otherwise draw a floor of `width` x `height`, then the `elements` (walls, doors, ...) as a plain background that can't be tapped.
+4. Draw each table from `tables[].layout`: `shape`, place, size and `rotation`. Write its `number` on it.
+5. A table with `layout: null` in a drawn hall is new and not placed yet. Show it in a small "Other tables" row, or the cashier can't open it.
+6. Color each table by `state`, and join the tables in `mergedWith` with a line.
+7. Tap a `free` or `reserved` table to open it with `POST /orders`. Tap any other one to load `order.id`.
+
+| **state** | **Suggested color** | **Meaning** |
+|---|---|---|
+| `free` | Green | Nobody is sitting |
+| `occupied` | Red | Has an order: show guests, time and total |
+| `billing` | Orange | The check was printed, waiting for payment |
+| `reserved` | Grey | Marked by the admin, and can still be opened |
+
+```js
+const scale = Math.min(screenWidth / hall.layout.width, screenHeight / hall.layout.height);
+const style = ({ x, y, width, height, rotation }) => ({
+  position: "absolute",
+  left: x * scale, top: y * scale, width: width * scale, height: height * scale,
+  transform: `rotate(${rotation}deg)`   // around the center
+});
+```
+
+- Multiply everything by one scale, so the drawing fits the screen without stretching. `x` and `y` are the top left corner before the rotation, and `rotation` is clockwise around the center.
+- `table.updated` changes only the color of one table. `layout.updated` means the admin edited the halls, tables or drawing: call `GET /tables` again. Do the same when the socket reconnects.
+
 ## PART 2: POS ENDPOINTS (`/api/pos`)
 
 **Built:** Auth, bootstrap, menu, shift, sessions, takeaway, delivery and dine-in from start to end: customers, carts, checkout, tables, kitchen rounds, voids, split bills, payments, drivers, cash collection, cancel, refund, print and reports. Each endpoint below that is still marked new is not built: manual discount.
@@ -1907,7 +1938,7 @@ Uses existing halls and hall_tables. Opening a table is POST /orders with orderT
 
 #### GET `/tables`
 
-**Table map.** state is free, occupied, billing (the check was printed) or reserved (the admin marked it occupied; it can still be opened). Tables that are switched off are left out. Merged tables all show the same order: isMerged is true, mergedWith lists the other tables, and isMainTable is true on the table that holds the order (null when not merged). Count the order total once.
+**Table map.** layout is the drawing of the hall and the place of each table on it. It is null when the admin did not draw the hall, or did not place that table; show those as a list. state is free, occupied, billing (the check was printed) or reserved (the admin marked it occupied; it can still be opened). Tables that are switched off are left out. Merged tables all show the same order: isMerged is true, mergedWith lists the other tables, and isMainTable is true on the table that holds the order (null when not merged). Count the order total once.
 
 | **Query** | **Type** | **Notes** |
 |---|---|---|
@@ -1921,11 +1952,36 @@ Response:
     {
       "id": "h1…",
       "name": "Main hall",
+      "layout": {
+        "width": 1000,
+        "height": 600,
+        "elements": [
+          {
+            "type": "door",
+            "label": "Main door",
+            "x": 440,
+            "y": 590,
+            "width": 120,
+            "height": 10,
+            "rotation": 0
+          },
+          {
+            "type": "cashier",
+            "label": null,
+            "x": 20,
+            "y": 20,
+            "width": 160,
+            "height": 50,
+            "rotation": 0
+          }
+        ]
+      },
       "tables": [
         {
           "id": "t5…",
           "number": "T5",
           "capacity": 4,
+          "layout": { "shape": "round", "x": 120, "y": 160, "width": 80, "height": 80, "rotation": 0 },
           "state": "occupied",
           "isMerged": true,
           "isMainTable": true,
@@ -1946,6 +2002,14 @@ Response:
           "id": "t6…",
           "number": "T6",
           "capacity": 2,
+          "layout": {
+            "shape": "rectangle",
+            "x": 300,
+            "y": 160,
+            "width": 160,
+            "height": 80,
+            "rotation": 90
+          },
           "state": "occupied",
           "isMerged": true,
           "isMainTable": false,
@@ -1966,6 +2030,7 @@ Response:
           "id": "t7…",
           "number": "T7",
           "capacity": 2,
+          "layout": null,
           "state": "free",
           "isMerged": false,
           "isMainTable": null,
@@ -2510,6 +2575,7 @@ Each terminal joins the room of its branch after login.
 | `order.updated` | `{ id, status, paymentStatus }` | Built for POS orders. Any status or payment change |
 | `order.assigned` | `{ id, deliveryManId }` | Built. Driver chosen or changed (the driver also gets a push notification) |
 | `table.updated` | `{ tableId, state, orderId }` | Built. Table opened, moved, merged, billed or freed. Merged tables get one event each, with the same orderId |
+| `layout.updated` | `{ changedAt }` | Built. The admin edited the halls, the tables or a hall drawing. Sent to every terminal of the restaurant, about 2 seconds after the edit. Call GET /tables again |
 | `kitchen.round` | `{ orderId or cartId, round, printerIds }` | Built. Items sent, so a kitchen display can show them |
 | `menu.updated` | `{ changedAt }` | Built. Something in the menu may have changed: an admin or SuperAdmin edit, or an offer or discount that started or ended. Sent to every terminal of the restaurant (of all restaurants for a SuperAdmin edit or a discount), up to 2 seconds after the change; many edits in a row send one. Call /menu again, and compare version to skip redrawing the menu |
 | `bootstrap.updated` | `{ changedAt }` | Built. Something in /bootstrap may have changed: shifts, POS, financial accounts, order types, platforms, captains, printers or the branch. Sent to every terminal of the restaurant up to 2 seconds after the edit (of all restaurants when the SuperAdmin edits a branch). Also sent at once to the branch when a session opens or closes, because inUse changed. Call /bootstrap again. A platform or branch edit sends menu.updated too |

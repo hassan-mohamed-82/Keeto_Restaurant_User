@@ -29,6 +29,8 @@ export const SOCKET_EVENTS = {
     POS_ORDER_ASSIGNED: "order.assigned",
     POS_ORDER_UPDATED: "order.updated",
     POS_TABLE_UPDATED: "table.updated",
+    // Halls, tables or their drawing were edited by the admin: load GET /tables again
+    POS_LAYOUT_UPDATED: "layout.updated",
     POS_KITCHEN_ROUND: "kitchen.round",
     POS_SESSION_CLOSED: "session.closed",
     // The menu may have changed: load GET /menu again

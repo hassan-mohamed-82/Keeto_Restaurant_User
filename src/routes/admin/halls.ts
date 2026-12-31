@@ -15,6 +15,8 @@ import {
     deleteHall,
     toggleHallStatus,
 } from "../../controllers/admin/hall";
+import { saveHallLayoutSchema } from "../../validation/admin/hallLayout";
+import { getHallLayout, saveHallLayout } from "../../controllers/admin/hallLayout";
 
 const router = Router();
 
@@ -25,6 +27,10 @@ router.post("/list", validate(hallQuerySchema, "body"), catchAsync(getAllHalls))
 // Branches selection endpoint for Hall
 router.get("/branches", catchAsync(getBranchesForHall));
 router.post("/branches", catchAsync(getBranchesForHall));
+
+// رسم الصالة: أماكن الطاولات والأشياء الثابتة
+router.get("/:id/layout", catchAsync(getHallLayout));
+router.put("/:id/layout", validate(saveHallLayoutSchema), catchAsync(saveHallLayout));
 
 router.get("/:id", catchAsync(getHallById));
 router.put("/:id", validate(updateHallSchema), catchAsync(updateHall));

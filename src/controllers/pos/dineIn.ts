@@ -27,6 +27,7 @@ import { pricePosCart, unprocessable } from "../../helpers/posPricing.helper";
 import { runPosTx } from "../../helpers/posSession.helper";
 import { notifyPosBranch } from "../../services/socket/socketService";
 import { SOCKET_EVENTS } from "../../services/socket/socketEvents";
+import { presentFloor, presentTableLayout } from "../../helpers/hallLayout.helper";
 import { insertPosOrder, posDetailsJoin, posOrderColumns, updatePosOrder } from "../../helpers/posOrderDetails.helper";
 
 /** Tables T2 and T10 in the order people read them. */
@@ -53,14 +54,16 @@ export const getTables = async (req: Request, res: Response) => {
     const byTable = new Map([...groups.values()].flatMap((g) => g.tables.slice(1).map((t) => [t.id, g] as const)));
     for (const g of groups.values()) byTable.set(g.table.id, g);
 
-    const result = new Map<string, { id: string; name: string; tables: object[] }>();
+    const result = new Map<string, { id: string; name: string; layout: ReturnType<typeof presentFloor>; tables: object[] }>();
     for (const { hall, table } of rows.sort((a, b) => (a.hall.id === b.hall.id ? byNumber(a.table.tblNumber, b.table.tblNumber) : 0))) {
         const found = byTable.get(table.id);
         // طاولة مقفولة لا تظهر، إلا لو عليها طلب
         if (!found && (!table.status || !hall.status)) continue;
-        if (!result.has(hall.id)) result.set(hall.id, { id: hall.id, name: getLocalizedName(hall, lang), tables: [] });
+        if (!result.has(hall.id)) result.set(hall.id, { id: hall.id, name: getLocalizedName(hall, lang), layout: presentFloor(hall), tables: [] });
         result.get(hall.id)!.tables.push({
             id: table.id, number: table.tblNumber, capacity: table.capacity,
+            // مكانها على رسمة الصالة، أو null لو لم توضع عليها
+            layout: presentTableLayout(table),
             // reserved = marked by the admin, without an order. It can still be opened
             state: found ? (found.order.posStatus === "billing" ? "billing" : "occupied") : table.occupied ? "reserved" : "free",
             // الطاولات التي تدفع معها حساباً واحداً، وأيها عليها الطلب نفسه

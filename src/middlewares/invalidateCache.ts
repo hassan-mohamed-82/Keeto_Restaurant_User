@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import redis from "../config/redis";
-import { announcePosBootstrap, announcePosMenu, refreshPosMenu } from "../helpers/posMenuCache.helper";
+import { announcePosBootstrap, announcePosLayout, announcePosMenu, refreshPosMenu } from "../helpers/posMenuCache.helper";
 
 /** Changing an order never changes the menu, and it happens all day. */
 const ORDER_ROUTES = /^\/api\/restaurant\/order(\/|\?|$)/;
@@ -18,6 +18,9 @@ const BOOTSTRAP_ONLY = /^\/api\/restaurant\/(cashiers|FinancialAccount|shifts|mo
 /** Both: a platform has its own prices, and a branch its own menu. */
 const BOOTSTRAP_TOO = /^\/api\/restaurant\/(group-modules|branches)(\/|\?|$)/i;
 
+/** Halls and tables. /list, /branches and /halls only read, even as a POST. */
+const TABLE_MAP = /^\/api\/restaurant\/(halls|hall-tables)(?!\/(list|branches|halls)(\/|\?|$))(\/|\?|$)/;
+
 export const invalidateCache = (req: Request, res: Response, next: NextFunction) => {
     // Only intercept modifying requests
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -34,6 +37,7 @@ export const invalidateCache = (req: Request, res: Response, next: NextFunction)
                     const setupOnly = BOOTSTRAP_ONLY.test(req.originalUrl);
                     if (setupOnly || BOOTSTRAP_TOO.test(req.originalUrl)) announcePosBootstrap(restaurantId);
                     if (!setupOnly && !NOT_ON_POS.test(req.originalUrl)) announcePosMenu(restaurantId);
+                    if (TABLE_MAP.test(req.originalUrl)) announcePosLayout(restaurantId);
                 }
                 try {
                     // Invalidate home screen

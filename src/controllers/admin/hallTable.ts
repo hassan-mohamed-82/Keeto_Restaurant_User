@@ -382,6 +382,8 @@ export const updateHallTable = async (req: Request, res: Response) => {
     if (finalTblNumber !== undefined) updateData.tblNumber = String(finalTblNumber).trim();
     if (capacity !== undefined) updateData.capacity = Number(capacity);
     if (targetHallId !== undefined) updateData.hallId = targetHallId;
+    // مكانها كان على رسمة الصالة القديمة
+    if (targetHallId && targetHallId !== existing.hallId) Object.assign(updateData, { posX: null, posY: null, width: null, height: null, rotation: 0 });
     if (status !== undefined) updateData.status = Boolean(status);
 
     // Note: 'qr' and 'occupied' are explicitly NOT updated per requirement

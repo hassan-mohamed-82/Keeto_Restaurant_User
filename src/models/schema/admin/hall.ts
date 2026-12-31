@@ -4,11 +4,14 @@ import {
     char,
     timestamp,
     boolean,
+    int,
+    json,
 } from "drizzle-orm/mysql-core";
 import { sql, relations } from "drizzle-orm";
 import { restaurants } from "./restaurants";
 import { branches } from "./branches";
 import { hallTables } from "./hallTable";
+import type { HallElement } from "../../../types/hallLayout";
 
 export const halls = mysqlTable("halls", {
     id: char("id", { length: 36 }).primaryKey().default(sql`(UUID())`),
@@ -24,6 +27,10 @@ export const halls = mysqlTable("halls", {
     lat: varchar("lat", { length: 255 }),
     lng: varchar("lng", { length: 255 }),
     status: boolean("status").default(true).notNull(),
+    // The drawing, in floor units. NULL = not drawn yet
+    floorWidth: int("floor_width"),
+    floorHeight: int("floor_height"),
+    floorElements: json("floor_elements").$type<HallElement[]>(),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
 });

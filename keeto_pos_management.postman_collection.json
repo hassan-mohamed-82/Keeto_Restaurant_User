@@ -2015,6 +2015,62 @@
               "response": []
             },
             {
+              "name": "Get the hall drawing",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls/{{hallId}}/layout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls",
+                    "{{hallId}}",
+                    "layout"
+                  ]
+                },
+                "description": "The floor, the fixed elements and all tables of the hall. A table without a place has layout null."
+              },
+              "response": []
+            },
+            {
+              "name": "Save the hall drawing",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"layout\": {\n    \"width\": 1000,\n    \"height\": 600,\n    \"elements\": [\n      {\n        \"type\": \"door\",\n        \"label\": \"Main door\",\n        \"x\": 440,\n        \"y\": 590,\n        \"width\": 120,\n        \"height\": 10,\n        \"rotation\": 0\n      },\n      {\n        \"type\": \"cashier\",\n        \"label\": null,\n        \"x\": 20,\n        \"y\": 20,\n        \"width\": 160,\n        \"height\": 50,\n        \"rotation\": 0\n      }\n    ]\n  },\n  \"tables\": [\n    {\n      \"id\": \"{{tableId}}\",\n      \"layout\": {\n        \"shape\": \"round\",\n        \"x\": 120,\n        \"y\": 160,\n        \"width\": 80,\n        \"height\": 80,\n        \"rotation\": 0\n      }\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/restaurant/halls/{{hallId}}/layout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "restaurant",
+                    "halls",
+                    "{{hallId}}",
+                    "layout"
+                  ]
+                },
+                "description": "Saves the whole drawing or nothing. A table that is not sent keeps its place, and layout null takes it off the drawing."
+              },
+              "response": []
+            },
+            {
               "name": "Toggle table status",
               "request": {
                 "method": "PATCH",

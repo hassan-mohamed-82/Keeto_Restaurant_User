@@ -40,7 +40,7 @@ Show `message` to the user and use `details.reason` in the code. A failed valida
 
 ## PART 1: SETUP
 
-**Everything here is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, then `add_pos_cart_kitchen.sql`, then `add_printer_role.sql`, before starting the new code.
+**Everything here is built.** Run `add_pos_cash_accounts.sql`, then `add_pos_admin_setup.sql`, then `add_cashier_login.sql`, then `add_pos_shifts_sessions.sql`, then `add_pos_carts_orders.sql`, then `add_pos_delivery.sql`, then `add_pos_dine_in.sql`, then `add_pos_order_details.sql`, then `add_shift_closings.sql`, then `add_pos_cart_kitchen.sql`, then `add_printer_role.sql`, then `add_hall_layout.sql`, before starting the new code.
 
 ### 1.1 Cashiers who log in: `/cashier-men`
 
@@ -144,6 +144,43 @@ A branch with one printer needs nothing: leave `role` as `all`. With more, set `
 | `all` | Everything that has no printer of its own |
 
 Use **one** `receipt` and **one** `kitchen` printer per branch. With two of the same role the server can't choose, and the cashier's app has to. Save the printer with its `branchId`, or it is never chosen automatically.
+
+### 1.8 Drawing the hall: `/halls/:id/layout`
+
+The admin draws each hall once, and the cashier sees the same drawing on the POS. The drawing is a few numbers for each table, not a picture.
+
+1. Create the hall and its tables as usual: number and capacity. New tables have no place yet.
+2. Open "Draw the hall": `GET /halls/:id/layout`. Before the first save `isDrawn` is false and the floor is an empty 1000 x 600.
+3. Show the tables with `layout: null` in a "Not placed yet" list beside the floor. The admin drags each one to its place, picks its shape, resizes and rotates it.
+4. The admin adds the fixed things: `wall`, `door`, `window`, `cashier`, `kitchen`, `bar`, `stairs`, `toilet`, `plant` or `other`, with an optional `label`.
+5. **Save** sends everything once: `PUT /halls/:id/layout`. All of it is saved, or nothing.
+6. Open POS screens get the socket event `layout.updated` about 2 seconds later and draw the hall again.
+
+```json
+{
+  "layout": {
+    "width": 1000,
+    "height": 600,
+    "elements": [
+      { "type": "door", "label": "Main door", "x": 440, "y": 590, "width": 120, "height": 10, "rotation": 0 },
+      { "type": "cashier", "label": null, "x": 20, "y": 20, "width": 160, "height": 50, "rotation": 0 }
+    ]
+  },
+  "tables": [
+    { "id": "t5…", "layout": { "shape": "round", "x": 120, "y": 160, "width": 80, "height": 80, "rotation": 0 } },
+    { "id": "t6…", "layout": { "shape": "rectangle", "x": 300, "y": 160, "width": 160, "height": 80, "rotation": 90 } },
+    { "id": "t7…", "layout": null }
+  ]
+}
+```
+
+- `x` and `y` are the top left corner before the rotation. `rotation` is in degrees, clockwise, around the center. If your drawing library rotates around the corner (Konva does), set its offset to the center.
+- Sizes are **floor units, not pixels**, so the drawing fits any screen. Decimals are rounded.
+- `elements` replaces the old list, so always send all of them.
+- A table that isn't sent keeps its place. `layout: null` takes it off the drawing without deleting it.
+- The center of every table and element must be inside the floor, or the save returns 400. Tables may overlap; warn the admin in the editor.
+- A table moved to another hall loses its place, because the place belonged to the old drawing.
+- Drawing never changes an open order: a busy table can be moved on the drawing.
 
 ## PART 2: POS ORDERS, REPORTS AND MONEY
 
@@ -1943,6 +1980,177 @@ Response:
 { "message": "Hall deleted successfully" }
 ```
 
+**GET `/restaurant/halls/:id/layout`**: Get the hall drawing. Everything the drawing screen needs: the floor, the fixed elements, and all tables of the hall, also the switched off ones. layout of a table is null when it has no place yet. isDrawn is false before the first save.
+
+Response:
+
+```json
+{
+  "id": "h1…",
+  "name": "Main hall",
+  "branchId": "b1…",
+  "isDrawn": true,
+  "layout": {
+    "width": 1000,
+    "height": 600,
+    "elements": [
+      {
+        "type": "door",
+        "label": "Main door",
+        "x": 440,
+        "y": 590,
+        "width": 120,
+        "height": 10,
+        "rotation": 0
+      },
+      {
+        "type": "cashier",
+        "label": null,
+        "x": 20,
+        "y": 20,
+        "width": 160,
+        "height": 50,
+        "rotation": 0
+      }
+    ]
+  },
+  "tables": [
+    {
+      "id": "t5…",
+      "number": "T5",
+      "capacity": 4,
+      "status": true,
+      "layout": { "shape": "round", "x": 120, "y": 160, "width": 80, "height": 80, "rotation": 0 }
+    },
+    {
+      "id": "t6…",
+      "number": "T6",
+      "capacity": 6,
+      "status": true,
+      "layout": {
+        "shape": "rectangle",
+        "x": 300,
+        "y": 160,
+        "width": 160,
+        "height": 80,
+        "rotation": 90
+      }
+    },
+    { "id": "t7…", "number": "T7", "capacity": 2, "status": true, "layout": null }
+  ]
+}
+```
+
+**PUT `/restaurant/halls/:id/layout`**: Save the hall drawing. Saves the whole drawing or nothing. elements replaces the old list. A table that is not sent keeps its place, and layout null takes it off the drawing. shape is round, square or rectangle. type is wall, door, window, cashier, kitchen, bar, stairs, toilet, plant or other. The answer has the same keys as the GET, and can be sent back as it is. A table of another hall returns 400 TABLE_NOT_IN_HALL with tableIds. A user limited to one branch gets 403 for another branch.
+
+Request:
+
+```json
+{
+  "layout": {
+    "width": 1000,
+    "height": 600,
+    "elements": [
+      {
+        "type": "door",
+        "label": "Main door",
+        "x": 440,
+        "y": 590,
+        "width": 120,
+        "height": 10,
+        "rotation": 0
+      },
+      {
+        "type": "cashier",
+        "label": null,
+        "x": 20,
+        "y": 20,
+        "width": 160,
+        "height": 50,
+        "rotation": 0
+      }
+    ]
+  },
+  "tables": [
+    {
+      "id": "t5…",
+      "layout": { "shape": "round", "x": 120, "y": 160, "width": 80, "height": 80, "rotation": 0 }
+    },
+    {
+      "id": "t6…",
+      "layout": {
+        "shape": "rectangle",
+        "x": 300,
+        "y": 160,
+        "width": 160,
+        "height": 80,
+        "rotation": 90
+      }
+    },
+    { "id": "t7…", "layout": null }
+  ]
+}
+```
+
+Response:
+
+```json
+{
+  "id": "h1…",
+  "name": "Main hall",
+  "branchId": "b1…",
+  "isDrawn": true,
+  "layout": {
+    "width": 1000,
+    "height": 600,
+    "elements": [
+      {
+        "type": "door",
+        "label": "Main door",
+        "x": 440,
+        "y": 590,
+        "width": 120,
+        "height": 10,
+        "rotation": 0
+      },
+      {
+        "type": "cashier",
+        "label": null,
+        "x": 20,
+        "y": 20,
+        "width": 160,
+        "height": 50,
+        "rotation": 0
+      }
+    ]
+  },
+  "tables": [
+    {
+      "id": "t5…",
+      "number": "T5",
+      "capacity": 4,
+      "status": true,
+      "layout": { "shape": "round", "x": 120, "y": 160, "width": 80, "height": 80, "rotation": 0 }
+    },
+    {
+      "id": "t6…",
+      "number": "T6",
+      "capacity": 6,
+      "status": true,
+      "layout": {
+        "shape": "rectangle",
+        "x": 300,
+        "y": 160,
+        "width": 160,
+        "height": 80,
+        "rotation": 90
+      }
+    },
+    { "id": "t7…", "number": "T7", "capacity": 2, "status": true, "layout": null }
+  ]
+}
+```
+
 #### Hall Tables
 
 **POST `/restaurant/hall-tables`**: Create table.
@@ -2021,7 +2229,7 @@ Response:
 }
 ```
 
-**PUT `/restaurant/hall-tables/:id`**: Update table. Same answer as "Create table".
+**PUT `/restaurant/hall-tables/:id`**: Update table. Same answer as "Create table". Moving a table to another hall takes it off the drawing.
 
 Request:
 
@@ -3011,6 +3219,7 @@ Response:
 
 | **HTTP** | **Reason** | **When** | **Panel should** |
 |---|---|---|---|
+| 400 | `TABLE_NOT_IN_HALL` | Saving a hall drawing with a table of another hall. details has tableIds | Load the drawing again |
 | 409 | `CASHIERS_STILL_WORKING` | Closes a whole shift while cashiers are still working in it. Lists them with their open sessions | Show the list; each cashier closes their own shift |
 | 409 | `SHIFT_ALREADY_CLOSED` | The whole shift was already closed for that day | Show closedAt |
 | 409 | `POS_ORDER` | The admin panel tried to change the status of a POS order | Change it from the POS |
