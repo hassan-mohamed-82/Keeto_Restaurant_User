@@ -71,15 +71,15 @@ export const pointsTransactionsQuerySchema = pointsReportFilters.extend({
 
 export type PointsTransactionsQuery = z.infer<typeof pointsTransactionsQuerySchema>;
 
+// Two single days: what happened on startDate against what happened on endDate
+const compareDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").pipe(filterDateString);
+
 export const compareReportQuerySchema = z.object({
-    startDate: filterDateString.optional(),
-    endDate: filterDateString.optional(),
-    compareStartDate: filterDateString.optional(),
-    compareEndDate: filterDateString.optional(),
+    startDate: compareDay,
+    endDate: compareDay,
     branchId: z.string().optional(),
     // comma separated food ids
     foodIds: z.string().optional(),
-    groupBy: z.enum(["day", "weekday"]).optional(),
     lang: z.enum(["ar", "en"]).optional(),
 });
 

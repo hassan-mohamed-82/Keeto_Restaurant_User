@@ -8,8 +8,8 @@ import { SuccessResponse } from "../../utils/response";
 import { excludeUnpaidVisaOrders } from "../../helpers/order.helper";
 import { fromCents, toCents } from "../../helpers/money.helper";
 import {
-    buildPeriod, change, compareSummaries, previousPeriod, readPeriod,
-    type CompareItem, type CompareOffer, type CompareOrder, type GroupBy, type Period,
+    buildDay, change, compareSummaries, readDay,
+    type CompareItem, type CompareOffer, type CompareOrder, type Day, type DayResult,
 } from "../../helpers/compareReport.helper";
 import { buildCompareReportWorkbook } from "../../services/compareReportExcel.service";
 import type { CompareReportQuery } from "../../validation/admin/report";
@@ -44,17 +44,17 @@ const loadScope = async (req: Request, requested?: string) => {
     return { restaurant, branch };
 };
 
-const loadSales = async (restaurantId: string, branchId: string | undefined, period: Period) => {
+const loadSales = async (restaurantId: string, branchId: string | undefined, day: Day) => {
     const rows = await db.select({
-        id: orders.id, userId: orders.userId, totalAmount: orders.totalAmount, createdAt: orders.createdAt,
+        id: orders.id, userId: orders.userId, totalAmount: orders.totalAmount,
         offerId: orders.offerId, isBundle: orders.isBundle,
     }).from(orders).where(and(
         eq(orders.restaurantId, restaurantId),
         branchId ? eq(orders.branchId, branchId) : undefined,
         excludeUnpaidVisaOrders(),
         notInArray(orders.status, ["cancelled", "refund", "failed"]),
-        gte(orders.createdAt, period.start),
-        lte(orders.createdAt, period.end),
+        gte(orders.createdAt, day.start),
+        lte(orders.createdAt, day.end),
     ));
     const ids = rows.map((r) => r.id);
 
@@ -71,7 +71,7 @@ const loadSales = async (restaurantId: string, branchId: string | undefined, per
     const refunded = new Map(refunds.map((r) => [r.orderId, r.amount]));
 
     const sales: CompareOrder[] = rows.map((r) => ({
-        ...r, createdAt: r.createdAt!, isBundle: Boolean(r.isBundle), refunded: fromCents(toCents(refunded.get(r.id) ?? "0")),
+        ...r, isBundle: Boolean(r.isBundle), refunded: fromCents(toCents(refunded.get(r.id) ?? "0")),
     }));
     return { orders: sales, items };
 };
@@ -95,65 +95,59 @@ const loadOffers = async (restaurantId: string): Promise<CompareOffer[]> => {
 const buildReport = async (req: Request) => {
     const query = req.query as unknown as CompareReportQuery;
     const scope = await loadScope(req, query.branchId);
-    const groupBy: GroupBy = query.groupBy ?? "day";
     const foodIds = [...new Set((query.foodIds ?? "").split(",").map((id) => id.trim()).filter(Boolean))];
+    const startDay = readDay(query.startDate);
+    const endDay = readDay(query.endDate);
 
-    const currentPeriod = readPeriod(query.startDate, query.endDate, ["startDate", "endDate"]);
-    const comparePeriod = query.compareStartDate || query.compareEndDate
-        ? readPeriod(query.compareStartDate, query.compareEndDate, ["compareStartDate", "compareEndDate"])
-        : previousPeriod(currentPeriod);
-
-    const [offerList, currentSales, previousSales] = await Promise.all([
-        loadOffers(scope.restaurant.id),
-        loadSales(scope.restaurant.id, scope.branch?.id, currentPeriod),
-        loadSales(scope.restaurant.id, scope.branch?.id, comparePeriod),
-    ]);
-    const current = buildPeriod(currentPeriod, currentSales.orders, currentSales.items, offerList, groupBy, foodIds);
-    const previous = buildPeriod(comparePeriod, previousSales.orders, previousSales.items, offerList, groupBy, foodIds);
+    const offerList = await loadOffers(scope.restaurant.id);
+    const load = async (day: Day) => {
+        const sales = await loadSales(scope.restaurant.id, scope.branch?.id, day);
+        return buildDay(sales.orders, sales.items, offerList, foodIds);
+    };
+    const [start, end] = await Promise.all([load(startDay), load(endDay)]);
 
     // Selected foods stay in the list even when they sold nothing
-    const itemIds = [...new Set([...foodIds, ...current.items.keys(), ...previous.items.keys()])];
+    const itemIds = [...new Set([...foodIds, ...start.items.keys(), ...end.items.keys()])];
     const names = await inBatches(itemIds, (batch) => db.select({ id: food.id, name: food.name, nameAr: food.nameAr })
         .from(food).where(and(eq(food.restaurantid, scope.restaurant.id), inArray(food.id, batch))));
     const foodById = new Map(names.map((f) => [f.id, f]));
 
     const items = itemIds.filter((id) => foodById.has(id)).map((id) => {
-        const now = current.items.get(id) ?? { quantity: 0, cents: 0 };
-        const before = previous.items.get(id) ?? { quantity: 0, cents: 0 };
+        const first = start.items.get(id) ?? { quantity: 0, cents: 0 };
+        const second = end.items.get(id) ?? { quantity: 0, cents: 0 };
         return {
             foodId: id, name: foodById.get(id)!.name, nameAr: foodById.get(id)!.nameAr,
-            current: { quantity: now.quantity, revenue: fromCents(now.cents) },
-            previous: { quantity: before.quantity, revenue: fromCents(before.cents) },
-            change: { quantity: change(now.quantity, before.quantity), revenue: change(now.cents / 100, before.cents / 100) },
+            startDate: { quantity: first.quantity, revenue: fromCents(first.cents) },
+            endDate: { quantity: second.quantity, revenue: fromCents(second.cents) },
+            change: { quantity: change(second.quantity, first.quantity), revenue: change(second.cents / 100, first.cents / 100) },
         };
-    }).sort((a, b) => Number(b.current.revenue) - Number(a.current.revenue));
+    }).sort((a, b) => Number(b.endDate.revenue) - Number(a.endDate.revenue));
 
     const offerById = new Map(offerList.map((o) => [o.id, o]));
-    const offerRows = [...new Set([...current.offers.keys(), ...previous.offers.keys()])].map((id) => {
-        const now = current.offers.get(id) ?? { units: 0, cents: 0 };
-        const before = previous.offers.get(id) ?? { units: 0, cents: 0 };
+    const offerRows = [...new Set([...start.offers.keys(), ...end.offers.keys()])].map((id) => {
+        const first = start.offers.get(id) ?? { units: 0, cents: 0 };
+        const second = end.offers.get(id) ?? { units: 0, cents: 0 };
         return {
             offerId: id, name: offerById.get(id)!.name, nameAr: offerById.get(id)!.nameAr,
-            current: { units: now.units, revenue: fromCents(now.cents) },
-            previous: { units: before.units, revenue: fromCents(before.cents) },
-            change: { units: change(now.units, before.units), revenue: change(now.cents / 100, before.cents / 100) },
+            startDate: { units: first.units, revenue: fromCents(first.cents) },
+            endDate: { units: second.units, revenue: fromCents(second.cents) },
+            change: { units: change(second.units, first.units), revenue: change(second.cents / 100, first.cents / 100) },
         };
-    }).sort((a, b) => Number(b.current.revenue) - Number(a.current.revenue));
+    }).sort((a, b) => Number(b.endDate.revenue) - Number(a.endDate.revenue));
 
-    const period = (p: Period) => ({ startDate: p.startDate, endDate: p.endDate, days: p.days });
+    const dayResult = (day: Day, result: DayResult) => ({
+        date: day.date, weekday: day.weekday, summary: result.summary,
+        unattributedOfferOrders: result.unattributedOfferOrders,
+    });
     return {
         restaurant: scope.restaurant,
         branch: scope.branch,
-        filters: { groupBy, foodIds },
-        current: { period: period(currentPeriod), summary: current.summary, breakdown: current.breakdown },
-        previous: { period: period(comparePeriod), summary: previous.summary, breakdown: previous.breakdown },
-        changes: compareSummaries(current.summary, previous.summary),
+        filters: { foodIds },
+        startDate: dayResult(startDay, start),
+        endDate: dayResult(endDay, end),
+        changes: compareSummaries(end.summary, start.summary),
         items,
         offers: offerRows,
-        unattributedOfferOrders: {
-            current: current.unattributedOfferOrders,
-            previous: previous.unattributedOfferOrders,
-        },
     };
 };
 
@@ -171,7 +165,7 @@ export const getCompareReport = async (req: Request, res: Response) =>
 export const exportCompareReport = async (req: Request, res: Response) => {
     const report = await buildReport(req);
     const file = await buildCompareReportWorkbook(report, (req.query as unknown as CompareReportQuery).lang ?? "ar");
-    const name = `compare-report_${report.current.period.startDate}_${report.current.period.endDate}`;
+    const name = `compare-report_${report.startDate.date}_${report.endDate.date}`;
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", `attachment; filename="${name}.xlsx"`);
     res.send(file);

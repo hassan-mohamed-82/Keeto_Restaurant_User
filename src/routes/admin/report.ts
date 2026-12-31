@@ -65,8 +65,8 @@ router.get("/points/transactions", hasPermission("report", "read"), validate(poi
 // نفس تقرير النقاط كملف Excel
 router.get("/points/export", hasPermission("report", "read"), validate(pointsReportQuerySchema, "query"), catchAsync(exportPointsReport));
 
-// تقرير مقارنة فترتين: العملاء، متوسط الإيراد، إيرادات ووحدات العروض، الأصناف
-// GET /report/compare?startDate=2026-12-01&endDate=2026-12-31&compareStartDate=...&compareEndDate=...&branchId=...&foodIds=a,b&groupBy=day|weekday
+// تقرير مقارنة يومين: العملاء، متوسط الإيراد، إيرادات ووحدات العروض، الأصناف
+// GET /report/compare?startDate=2026-12-19&endDate=2026-12-26&branchId=...&foodIds=a,b
 router.get("/compare", hasPermission("report", "read"), validate(compareReportQuerySchema, "query"), catchAsync(getCompareReport));
 
 // نفس تقرير المقارنة كملف Excel (lang=ar|en)

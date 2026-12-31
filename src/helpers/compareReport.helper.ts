@@ -1,27 +1,23 @@
-import dayjs from "dayjs";
-import utc from "dayjs/plugin/utc";
-import timezone from "dayjs/plugin/timezone";
-import { BadRequest } from "../Errors/BadRequest";
-import { parseFilterDate, toCairoDay } from "../utils/filterDate";
+import { parseFilterDate } from "../utils/filterDate";
 import { fromCents, toCents } from "./money.helper";
 
-dayjs.extend(utc);
-dayjs.extend(timezone);
-
-const TIMEZONE = "Africa/Cairo";
-export const MAX_PERIOD_DAYS = 366;
 export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
-export type GroupBy = "day" | "weekday";
+export interface Day { date: string; weekday: (typeof WEEKDAYS)[number]; start: Date; end: Date }
 
-export interface Period { start: Date; end: Date; startDate: string; endDate: string; days: number }
+/** One whole Cairo day, "YYYY-MM-DD". */
+export const readDay = (date: string): Day => ({
+    date,
+    start: parseFilterDate(date, "start"),
+    end: parseFilterDate(date, "end"),
+    weekday: WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()],
+});
 
 export interface CompareOrder {
     id: string;
     userId: string | null;
     totalAmount: string;
     refunded: string;
-    createdAt: Date;
     offerId: string | null;
     isBundle: boolean;
 }
@@ -43,39 +39,6 @@ export interface CompareOffer {
     price: string;
     foods: { foodId: string; quantity: number }[];
 }
-
-// ─── Periods ────────────────────────────────────────────────────────────────
-
-const addDays = (day: string, n: number) => dayjs.utc(day).add(n, "day").format("YYYY-MM-DD");
-const daysBetween = (from: string, to: string) => dayjs.utc(to).diff(dayjs.utc(from), "day") + 1;
-
-const toPeriod = (start: Date, end: Date): Period => {
-    if (start > end) throw new BadRequest("startDate must be before endDate");
-    const startDate = toCairoDay(start);
-    const endDate = toCairoDay(end);
-    const days = daysBetween(startDate, endDate);
-    if (days > MAX_PERIOD_DAYS) throw new BadRequest(`A period can be ${MAX_PERIOD_DAYS} days at most`);
-    return { start, end, startDate, endDate, days };
-};
-
-/** One date alone means that day; no dates means today. */
-export const readPeriod = (from: string | undefined, to: string | undefined, fields: [string, string], now = new Date()): Period => {
-    const day = toCairoDay(now);
-    const first = from ?? to?.slice(0, 10) ?? day;
-    const last = to ?? from?.slice(0, 10) ?? day;
-    return toPeriod(parseFilterDate(first, "start", undefined, fields[0]), parseFilterDate(last, "end", undefined, fields[1]));
-};
-
-/** Same clock time, `days` Cairo days earlier (safe across summer time). */
-const shiftBack = (date: Date, days: number): Date => {
-    const local = dayjs(date).tz(TIMEZONE);
-    const clock = local.format("HH:mm:ss");
-    return dayjs.tz(`${addDays(local.format("YYYY-MM-DD"), -days)}T${clock}`, TIMEZONE).millisecond(local.millisecond()).toDate();
-};
-
-/** The period of the same length that ends right before `period`. */
-export const previousPeriod = (period: Period): Period =>
-    toPeriod(shiftBack(period.start, period.days), shiftBack(period.end, period.days));
 
 // ─── Offers ─────────────────────────────────────────────────────────────────
 
@@ -153,7 +116,7 @@ class Bucket {
         }
     }
 
-    summary(days: number) {
+    summary() {
         return {
             users: this.users.size,
             orders: this.orders,
@@ -161,7 +124,6 @@ class Bucket {
             grossRevenue: fromCents(this.gross),
             averageOrderGross: average(this.gross, this.orders),
             averageUserGross: average(this.registeredGross, this.users.size),
-            averageDailyGross: average(this.gross, days),
             offerOrders: this.offerOrders,
             offerUnits: this.offerUnits,
             offerRevenue: fromCents(this.offerCents),
@@ -172,35 +134,20 @@ class Bucket {
 
 export type CompareSummary = ReturnType<Bucket["summary"]>;
 
-export interface PeriodResult {
+export interface DayResult {
     summary: CompareSummary;
-    breakdown: ({ key: string } & CompareSummary)[];
     items: Map<string, { quantity: number; cents: number }>;
     offers: Map<string, { units: number; cents: number }>;
     unattributedOfferOrders: number;
 }
 
 /** With `foodIds`, only orders containing one of them are counted, and only those foods are listed. */
-export const buildPeriod = (
-    period: Period, orders: CompareOrder[], items: CompareItem[], offers: CompareOffer[], groupBy: GroupBy, foodIds: string[] = [],
-): PeriodResult => {
+export const buildDay = (orders: CompareOrder[], items: CompareItem[], offers: CompareOffer[], foodIds: string[] = []): DayResult => {
     const wanted = new Set(foodIds);
     const byOrder = new Map<string, CompareItem[]>();
     for (const item of items) {
         if (!byOrder.has(item.orderId)) byOrder.set(item.orderId, []);
         byOrder.get(item.orderId)!.push(item);
-    }
-
-    // Every day of the period is listed, also days without orders
-    const dayKeys = Array.from({ length: period.days }, (_, i) => addDays(period.startDate, i));
-    const weekday = (day: string) => WEEKDAYS[dayjs.utc(day).day()];
-    const keyOf = (day: string) => (groupBy === "day" ? day : weekday(day));
-    const buckets = new Map<string, Bucket>();
-    const daysPerKey = new Map<string, number>();
-    for (const day of dayKeys) {
-        const key = keyOf(day);
-        if (!buckets.has(key)) buckets.set(key, new Bucket());
-        daysPerKey.set(key, (daysPerKey.get(key) ?? 0) + 1);
     }
 
     const total = new Bucket();
@@ -215,7 +162,6 @@ export const buildPeriod = (
         const sales = matchOrderOffers(order, lines, offers);
         if ((order.isBundle || order.offerId) && !sales.length) unattributedOfferOrders++;
         total.add(order, sales);
-        buckets.get(keyOf(toCairoDay(order.createdAt)))?.add(order, sales);
 
         for (const line of lines) {
             if (wanted.size && !wanted.has(line.foodId)) continue;
@@ -232,23 +178,17 @@ export const buildPeriod = (
         }
     }
 
-    return {
-        summary: total.summary(period.days),
-        breakdown: [...buckets].map(([key, bucket]) => ({ key, ...bucket.summary(daysPerKey.get(key)!) })),
-        items: itemSales,
-        offers: offerSales,
-        unattributedOfferOrders,
-    };
+    return { summary: total.summary(), items: itemSales, offers: offerSales, unattributedOfferOrders };
 };
 
 // ─── Comparison ─────────────────────────────────────────────────────────────
 
-/** percent is null when there is nothing to compare with. */
-export const change = (current: number, previous: number) => ({
-    difference: Math.round((current - previous) * 100) / 100,
-    percent: previous ? Math.round(((current - previous) / Math.abs(previous)) * 10000) / 100 : null,
+/** How `end` differs from `start`. percent is null when start is 0. */
+export const change = (end: number, start: number) => ({
+    difference: Math.round((end - start) * 100) / 100,
+    percent: start ? Math.round(((end - start) / Math.abs(start)) * 10000) / 100 : null,
 });
 
-export const compareSummaries = (current: CompareSummary, previous: CompareSummary) =>
-    Object.fromEntries((Object.keys(current) as (keyof CompareSummary)[])
-        .map((key) => [key, change(Number(current[key]), Number(previous[key]))])) as Record<keyof CompareSummary, ReturnType<typeof change>>;
+export const compareSummaries = (end: CompareSummary, start: CompareSummary) =>
+    Object.fromEntries((Object.keys(end) as (keyof CompareSummary)[])
+        .map((key) => [key, change(Number(end[key]), Number(start[key]))])) as Record<keyof CompareSummary, ReturnType<typeof change>>;
